@@ -1,16 +1,208 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CloudPilot | Instance health</title>
-<link rel="stylesheet" href="/style.css">
-<main>
-  <header><strong>CloudPilot</strong><a href="/docs">API docs ↗</a></header>
-  <p class="label">DIRECT HTTP CHECKS</p>
-  <h1>Instance health</h1>
-  <p id="summary" role="status">Checking instances…</p>
-  <section id="members" aria-label="Demo instances"></section>
-  <footer>Checks run every 3 seconds while this page is open. Individual checks do not measure load balancer availability.</footer>
-</main>
-<script src="/status.js"></script>
+
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
+
+    <title>CloudPilot | Instance health</title>
+
+    <link rel="stylesheet" href="/style.css">
+
+    <script src="/status.js" defer></script>
+</head>
+
+<body>
+
+    <!-- Header -->
+    <header class="header">
+
+        <div class="container navbar">
+
+            <div class="brand">
+
+                <svg viewBox="0 0 64 48"
+                     fill="none"
+                     width="44"
+                     aria-hidden="true">
+
+                    <path d="M42 39H15
+                             C-1 39 0 17 15 17
+                             C18 2 39 1 45 15"
+                          stroke="#F1F5F9"
+                          stroke-width="3.5"
+                          stroke-linecap="round"/>
+
+                    <path d="M21 25L60 10L44 39L35 29Z"
+                          fill="#378BFF"/>
+
+                    <path d="M35 29L60 10L30 26Z"
+                          fill="#93C5FD"/>
+
+                    <path d="M35 29L33 37L40 32Z"
+                          fill="#2563EB"/>
+
+                </svg>
+
+                <span>CloudPilot</span>
+
+            </div>
+
+            <nav class="navigation">
+
+                <a href="http://127.0.0.1:8001/"
+                   id="demoLink">
+                    Demo
+                </a>
+
+                <a href="/" class="active">
+                    Dashboard
+                </a>
+
+            </nav>
+
+            <div class="service" id="service">
+
+                <span class="dot"></span>
+
+                <span id="summary" role="status">
+                    Checking...
+                </span>
+
+            </div>
+
+        </div>
+
+    </header>
+
+    <!-- Dashboard -->
+    <main class="container dashboard">
+
+        <!-- Page Title -->
+        <div class="page-header">
+
+            <h1>Service overview</h1>
+
+            <div class="last-check">
+
+                <svg class="icon" viewBox="0 0 24 24">
+                    <path d="M20 7V3M20 7H16
+                             M4 17V21M4 17H8
+                             M20 7A9 9 0 0 0 4 10
+                             M4 17A9 9 0 0 0 20 14"/>
+                </svg>
+
+                <span id="lastChecked">
+                    Last checked --:--:--
+                </span>
+
+            </div>
+
+        </div>
+
+        <!-- Server Cards -->
+        <section class="server-grid"
+                 id="members"
+                 aria-label="Instance health">
+
+            <div class="loading">
+                Checking servers...
+            </div>
+
+        </section>
+
+        <!-- Response Time Chart -->
+        <section class="chart-card">
+
+            <div class="section-header">
+
+                <h2>Response time</h2>
+
+                <select id="chartRange"
+                        aria-label="Number of checks">
+
+                    <option value="15">
+                        Last 15 checks
+                    </option>
+
+                    <option value="30" selected>
+                        Last 30 checks
+                    </option>
+
+                    <option value="60">
+                        Last 60 checks
+                    </option>
+
+                </select>
+
+            </div>
+
+            <div class="chart-legend">
+
+                <div>
+                    <span class="legend-dot blue"></span>
+                    web-01
+                </div>
+
+                <div>
+                    <span class="legend-dot green"></span>
+                    web-02
+                </div>
+
+            </div>
+
+            <div class="chart-container">
+
+                <canvas id="responseChart"
+                        aria-label="Server response time in milliseconds">
+                </canvas>
+
+            </div>
+
+        </section>
+
+        <!-- Recent Events -->
+        <section class="events-section">
+
+            <div class="section-header">
+
+                <h2>Recent events</h2>
+
+                <span class="healthy-count"
+                      id="healthyCount">
+                    Checking...
+                </span>
+
+            </div>
+
+            <div class="events-list" id="events">
+
+                <div class="empty-events">
+                    No incidents recorded yet.
+                </div>
+
+            </div>
+
+        </section>
+
+        <!-- Footer -->
+        <footer>
+
+            <span>
+                CloudPilot · Direct HTTP monitoring
+            </span>
+
+            <a href="/docs" target="_blank"
+               rel="noopener">
+                API Docs ↗
+            </a>
+
+        </footer>
+
+    </main>
+
+</body>
+
 </html>
