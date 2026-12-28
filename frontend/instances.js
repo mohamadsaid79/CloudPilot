@@ -36,10 +36,10 @@
     }
     function paint() {
         create.disabled = busy || !state;
-        create.textContent = state?.live ? "+ Create server" : "Preview creation";
+        create.textContent = state?.live ? "+ New server" : "Preview new server";
         document.querySelectorAll(".instance-delete").forEach(b => {
             b.disabled = busy || !state;
-            b.textContent = state?.live ? "Delete" : "Preview deletion";
+            b.textContent = state?.live ? "Delete" : "Preview delete";
         });
     }
     async function sync() {
@@ -63,22 +63,21 @@
         const live = state.live, deleting = Boolean(vm);
         error.textContent = "";
         fields.replaceChildren();
-        title.textContent = (live ? "" : "Preview · ") + (deleting ? "Delete server" : "Create server");
-        submit.textContent = live ? (deleting ? "Delete permanently" : "Create server") : "Preview";
+        title.textContent = (live ? "" : "Preview · ") + (deleting ? "Delete server" : "New server");
+        submit.textContent = live ? (deleting ? "Delete server" : "Create server") : "Preview";
         submit.className = deleting ? "danger" : "button primary";
         submit.disabled = false;
         if (deleting) {
-            const warning = " Remove the VM from all load balancers first. The floating IP remains allocated.";
-            hint.textContent = vm.name + " · " + vm.id + ". Deletion removes the VM and its local disk." + warning;
+            hint.textContent = vm.name + " · Remove it from any load balancer first. Its disk will be deleted, but the floating IP stays reserved.";
         } else {
-            hint.textContent = "Private VM only. No floating IP or HAProxy changes. Check available RAM before creating.";
+            hint.textContent = "Creates a private server without a floating IP or traffic changes.";
             const name = field("Server name", "name");
             name.placeholder = "lab-test-01";
             name.maxLength = 255;
             const group = window.poolChoices(field);
             submit.disabled = true;
             const original = name;
-            error.textContent = "Loading OpenStack options…";
+            error.textContent = "Loading options…";
             api("instance-options").then(opts => {
                 if (!original.isConnected || !dialog.open) return;
                 if (!opts.images.length || !opts.flavors.length || !opts.networks.length)
@@ -108,8 +107,8 @@
                     submit.disabled = deploy && (!live || !opts.keys.includes("cloudpilot-key"));
                     error.textContent = submit.disabled ? "Live mode and cloudpilot-key are required." : "";
                     hint.textContent = deploy
-                        ? "Ubuntu · cloudpilot-key · Floating IP · copy static site · verify health · enable traffic. A failed deployment keeps the VM and allocated IP."
-                        : "Standalone VM · No automatic Floating IP or HAProxy changes.";
+                        ? "Creates an Ubuntu server, assigns a floating IP, copies site files, checks health, and adds it to traffic."
+                        : "Standalone server with no floating IP or traffic changes.";
                     submit.textContent = deploy ? "Create & deploy" : live ? "Create server" : "Preview";
                 };
                 group.onchange = choose;
@@ -126,7 +125,7 @@
             delete body.pool;
             busy = fields.disabled = cancel.disabled = submit.disabled = true;
             paint();
-            error.textContent = "Contacting Nova…";
+            error.textContent = "Working…";
             try {
                 if (pool) {
                     body.key = "cloudpilot-key";
@@ -159,7 +158,7 @@
         button.type = "button";
         button.className = "instance-delete";
         button.disabled = busy || !state;
-        button.textContent = state?.live ? "Delete" : "Preview deletion";
+        button.textContent = state?.live ? "Delete" : "Preview delete";
         button.setAttribute("aria-label", "Delete " + vm.name + " " + vm.id);
         button.onclick = () => open(vm);
         const actions = node.querySelector(".vm-actions") || node;
@@ -167,7 +166,7 @@
         if (vm.status === "ACTIVE") {
             const join = document.createElement("button");
             join.type = "button";
-            join.textContent = "IP & deploy";
+            join.textContent = "Deploy";
             join.onclick = () => window.openJoin(vm.id);
             actions.append(join);
         }

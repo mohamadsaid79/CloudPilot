@@ -2,19 +2,19 @@
 const pages = {
   overview: [
     "Overview",
-    "Live traffic and backend health",
+    "Live traffic and server health",
     "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
   ],
-  traffic: ["Traffic", "HTTP responses through the load balancer", "M2 12h5l3-8 4 16 3-8h5"],
+  traffic: ["Traffic", "Requests through the load balancer", "M2 12h5l3-8 4 16 3-8h5"],
   servers: [
     "Servers",
-    "OpenStack power states and Nova latency",
+    "Power states and response time",
     "M3 3h18v7H3z M3 14h18v7H3z M6 6.5h1 M6 17.5h1",
   ],
-  pools: ["Load Balancers", "Companies, sites and HTTP listeners", "M12 2v6M4 15V9h16v6M1 15h6v6H1z M17 15h6v6h-6z"],
-  incidents: ["Incidents", "Server recovery and full pool outages", "M12 3 1.8 21h20.4z M12 9v5 M12 17v.1"],
-  settings: ["Settings", "Ubuntu console access · Project defaults", "M4 5h16M4 12h16M4 19h16M8 3v4M16 10v4M10 17v4"],
-  reports: ["Reports", "Export an operations snapshot", "M5 3h9l5 5v13H5z M14 3v6h5 M9 13h6 M9 17h4"],
+  pools: ["Load Balancers", "Groups, sites, and ports", "M12 2v6M4 15V9h16v6M1 15h6v6H1z M17 15h6v6h-6z"],
+  incidents: ["Outages", "Downtime and recovery times", "M12 3 1.8 21h20.4z M12 9v5 M12 17v.1"],
+  settings: ["Settings", "Default server password", "M4 5h16M4 12h16M4 19h16M8 3v4M16 10v4M10 17v4"],
+  reports: ["Reports", "Export a summary snapshot", "M5 3h9l5 5v13H5z M14 3v6h5 M9 13h6 M9 17h4"],
 };
 const icons = {
   sun: "M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1.5 1.5 M17.5 17.5 1.5 1.5 M5 19l1.5-1.5 M17.5 6.5l1.5-1.5 M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0",
@@ -64,7 +64,7 @@ function pill(label, color) {
 }
 const displayName = key => feed?.names?.[key] ?? key;
 const scopeTitle = () => feed?.groups?.find(g=>g.id===feed.group)?.title || "";
-function table(id, headers, data, empty = "Waiting for HAProxy statistics") {
+function table(id, headers, data, empty = "Waiting for data…") {
   const target = $(id);
   if (!data.length) {
     target.replaceChildren(element("div", "empty", empty));
@@ -116,8 +116,8 @@ function changed(id, values) {
 function trafficTable(id, small = false) {
   if (!changed(id, [rows().map(([name, v]) => [name, v.ok, v.failed, v.status])])) return;
   const sum = rows().reduce((s, [, v]) => s + v.total, 0);
-  const heading = ["Server", "HTTP health", "Responses", "Share"];
-  if (!small) heading.push("2xx + 3xx", "4xx + 5xx");
+  const heading = ["Server", "Status", "Requests", "Share"];
+  if (!small) heading.push("OK (2xx–3xx)", "Failed (4xx–5xx)");
 
   table(
     id,
@@ -146,7 +146,7 @@ function incidentTable(id, events) {
       const state = e.state === "down" && !signal() ? "unknown" : e.state;
       const time = state === "down" ? e.seconds : state === "recovered" ? e.seconds : null;
       return [
-        e.name === "BACKEND" ? "Pool" : displayName(e.name),
+        e.name === "BACKEND" ? "Group" : displayName(e.name),
         pill(
           state[0].toUpperCase() + state.slice(1),
           state === "recovered" ? "ok" : state === "down" ? "bad" : "warn",
@@ -156,7 +156,7 @@ function incidentTable(id, events) {
         duration(time),
       ];
     }),
-    feed?.state === "disabled" ? "Connect HAProxy to track recovery" : "No matching incidents recorded",
+    feed?.state === "disabled" ? "Connect HAProxy to track outages" : "No outages recorded",
   );
 }
 function distribution() {
@@ -169,7 +169,7 @@ function distribution() {
     return;
   }
   const ring = element("div", "ring");
-  ring.append(element("strong", "", fmt(total)), element("span", "", "Responses"));
+  ring.append(element("strong", "", fmt(total)), element("span", "", "Requests"));
   if (total) {
     let end = 0;
     const stops = rows().map(([,v], i) => {
@@ -242,7 +242,7 @@ function chart(id, keys, colors, seconds) {
   const data = (feed?.samples || []).slice(-150).filter((d) => Date.parse(d.at) >= cutoff);
   if (!signal() || data.length < 2 || !data.some((d) => d.delta)) {
     plots.delete(host);
-    const message = signal() ? "Collecting traffic samples…" : "Waiting for a live connection";
+    const message = signal() ? "Collecting data…" : "Waiting for live connection";
     if (host.textContent !== message) host.replaceChildren(element("div", "empty", message));
     return;
   }
@@ -302,19 +302,19 @@ function chart(id, keys, colors, seconds) {
 function trafficKpis(id) {
   const f = feed?.current?.front;
   metrics(id, [
-    ["Total responses", fmt(f?.total), "Through HAProxy", "blue", "traffic"],
-    ["Successful", fmt(f?.ok), "HTTP 2xx + 3xx", "ok", "check"],
-    ["Failed", fmt(f?.failed), "HTTP 4xx + 5xx", "bad", "fail"],
-    ["Success rate", percent(f?.ok, f?.total), "Of final responses", "blue", "overview"],
+    ["Total requests", fmt(f?.total), "Through load balancer", "blue", "traffic"],
+    ["OK", fmt(f?.ok), "HTTP 2xx & 3xx", "ok", "check"],
+    ["Failed", fmt(f?.failed), "HTTP 4xx & 5xx", "bad", "fail"],
+    ["Success rate", percent(f?.ok, f?.total), "Of all responses", "blue", "overview"],
   ]);
 }
 function recovery(id) {
   const [count, active, closed, avg] = stats();
   metrics(id, [
-    ["Server incidents", fmt(count), "Recorded in session", "blue", "incidents"],
-    ["Ongoing", signal() ? fmt(active) : "—", "Servers marked down", "bad", "fail"],
-    ["Recovered", fmt(closed), "Confirmed transitions", "ok", "check"],
-    ["Mean recovery", duration(avg), "Recovered servers", "blue", "timer"],
+    ["Total outages", fmt(count), "This session", "blue", "incidents"],
+    ["Ongoing", signal() ? fmt(active) : "—", "Servers down now", "bad", "fail"],
+    ["Recovered", fmt(closed), "Back online", "ok", "check"],
+    ["Avg recovery", duration(avg), "Per outage", "blue", "timer"],
   ]);
 }
 function inventory() {
@@ -324,36 +324,36 @@ function report() {
   const vms = inventory();
   $("reportDate").textContent = stamp(Date.now());
   $("reportScope").textContent =
-    scopeTitle() + " · Last proxy sample " +
+    scopeTitle() + " · Last update " +
     stamp(feed?.current?.at) +
-    " · Monitor started " +
+    " · Started " +
     stamp(feed?.started) +
-    " · Counter resets observed " +
+    " · Counter resets: " +
     (feed?.resets ?? "—") +
-    ". Totals cover the current proxy counters. SQLite retains the latest 100 incidents per listener.";
+    ". Keeps the latest 100 outages per group.";
   const f = feed?.current?.front;
   table(
     "reportTotals",
-    ["Responses", "Successful", "Failed", "Success rate"],
+    ["Requests", "OK", "Failed", "Success rate"],
     f ? [[fmt(f.total), fmt(f.ok), fmt(f.failed), percent(f.ok, f.total)]] : [],
   );
   trafficTable("reportTraffic");
   const [count, , closed, avg] = stats();
   $("reportStats").textContent =
     count +
-    " server incidents · " +
+    " server outages · " +
     closed +
-    " recovered · Mean recovery " +
+    " recovered · Avg recovery " +
     duration(avg) +
     " · " +
     incidents().filter((i) => i.name === "BACKEND").length +
-    " pool outages";
+    " full group outages";
   incidentTable("reportLog", incidents());
   table(
     "reportVM",
-    ["Instance", "Power", "IPv4", "vCPU", "RAM (MB)"],
+    ["Server", "State", "IP", "vCPU", "RAM (MB)"],
     (vms || []).map((v) => [v.name, v.status, v.ipv4.join(", "), v.vcpus, v.ram_mb]),
-    vms ? "No instances" : "Nova unavailable",
+    vms ? "No servers" : "Servers unavailable",
   );
 }
 function renderPage() {
@@ -364,14 +364,14 @@ function renderPage() {
     at = feed?.current?.at;
   $("proxy").className = live ? "online" : "";
   $("proxyLabel").textContent = live
-    ? "HAProxy connected"
+    ? "Traffic live"
     : disabled
-      ? "HAProxy disabled"
-      : "HAProxy offline";
+      ? "Traffic off"
+      : "Traffic offline";
   $("notice").hidden = page === "settings" || page === "servers" || live || !feed;
   $("notice").textContent = disabled
-    ? "Traffic is disabled. Enable HAProxy metrics, start the SSH tunnel and launch the dashboard with --lab."
-    : "Statistics unavailable. Check the listener, agent and SSH connection. Monitoring gaps are excluded from recovery times.";
+    ? "Traffic monitoring is off. Enable HAProxy metrics and restart the dashboard with --lab."
+    : "Live traffic data is unavailable right now. Check the connection and try again.";
   $("fresh").className = "fresh" + (live ? " live" : "");
   $("fresh").replaceChildren();
   if (page !== "servers" && page !== "settings") {
@@ -381,7 +381,7 @@ function renderPage() {
   if (page === "overview") {
     const healthy = rows().filter(([, s]) => s.status === "UP").length;
     $("subtitle").textContent = live
-      ? `Pool ${feed.current.pool.status} · ${healthy} of ${rows().length} servers healthy`
+      ? `Status: ${feed.current.pool.status} · ${healthy} of ${rows().length} servers online`
       : pages.overview[1];
     trafficKpis("kpis");
     distribution();
@@ -391,7 +391,7 @@ function renderPage() {
         n.prepend(dot(palette[i]));
         return n;
       }),
-      element("span", "muted", "Responses / sample"),
+      element("span", "muted", "Requests / update"),
     );
     chart(
       "series",

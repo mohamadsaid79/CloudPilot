@@ -10,8 +10,8 @@
     let target, saving = false, resetting = false;
     for (const form of [defaults, single]) {
         form.querySelector(".console-inputs").innerHTML = `
-          <label>Console password<input required name="password" type="password" minlength="16" maxlength="128" autocomplete="new-password"></label>
-          <small>16–128 characters. Use English letters, digits or symbols. Avoid spaces at either end.</small>
+          <label>Password<input required name="password" type="password" minlength="16" maxlength="128" autocomplete="new-password"></label>
+          <small>16–128 characters. Letters, numbers, or symbols. No spaces at the start or end.</small>
           <label>Confirm password<input required name="confirm" type="password" minlength="16" maxlength="128" autocomplete="new-password"></label>`;
     }
     function clear(form) {
@@ -48,7 +48,7 @@
     async function refresh(){
         if(location.hash!=="#settings"){clear(defaults);return;}
         if(saving)return;
-        note(defaults,"Checking settings…");
+        note(defaults,"Loading…");
         draw(false,false);
         try{
             const s=await request();
@@ -87,7 +87,7 @@
         cancel.textContent="Cancel";
         check.disabled=mode.disabled=submit.disabled=true;
         document.getElementById("passwordVM").textContent=vm.name+" · "+vm.id.slice(0,8);
-        note(single,"Checking settings…");
+        note(single,"Loading…");
         dialog.showModal();
         try{
             const s=await request();
@@ -103,7 +103,7 @@
     check.onclick=async ()=>{
         if(resetting || check.disabled)return;
         resetting=cancel.disabled=check.disabled=mode.disabled=submit.disabled=true;
-        note(single,"Checking the VM without changing the password…");
+        note(single,"Testing access…");
         try {
             const result=await request("/"+encodeURIComponent(target.id),{mode:"check"});
             note(single,result.message);
@@ -114,7 +114,7 @@
         event.preventDefault();
         if(resetting||submit.disabled)return;
         resetting=check.disabled=submit.disabled=cancel.disabled=mode.disabled=true;
-        note(single,"Verifying VM identity and updating the console…");
+        note(single,"Saving password…");
         try{
             const result=await request("/"+encodeURIComponent(target.id),values(single,mode.value));
             note(single,result.message);

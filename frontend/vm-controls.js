@@ -46,14 +46,14 @@
             const result = await fetch("/api/session/logout", {method:"POST", headers});
             if (result.ok || result.status === 401) return signIn();
         } catch {}
-        show("Sign out failed. Check the connection and try again.");
+        show("Couldn't sign out. Check your connection.");
     };
 
     async function run(vm, action) {
         if (busy || live === null || (cooldown.get(vm.id) || 0) > Date.now()) return;
         busy = true;
         refresh();
-        show(vm.name + " · Checking " + action + "…");
+        show(vm.name + " · Running " + action + "…");
         try {
             const url = "/api/openstack/servers/" + encodeURIComponent(vm.id) + "/" + action;
             const result = await fetch(url, {
@@ -68,7 +68,7 @@
                 setTimeout(refresh, 6100);
             }
         } catch {
-            show("No confirmation. Check the VM state before retrying.");
+            show("No response yet. Check the server status before retrying.");
         } finally {
             busy = false;
             refresh();
@@ -79,8 +79,8 @@
     const consoleBox = document.createElement("dialog");
     consoleBox.className = "instance-dialog vm-console";
     consoleBox.innerHTML = `<h2></h2><p class="muted"></p>
-      <footer><button type="button">Refresh boot log</button>
-      <button type="button" class="button primary">Open noVNC ↗</button>
+      <footer><button type="button">Refresh log</button>
+      <button type="button" class="button primary">Open console ↗</button>
       <button type="button">Close</button></footer><pre tabindex="0"></pre>`;
     document.body.append(consoleBox);
     const [readLog, openVnc, closeBox] = consoleBox.querySelectorAll("button");
@@ -100,10 +100,10 @@
     }
     readLog.onclick = async () => {
         const vm = selected;
-        output.textContent = "Reading Nova console…";
+        output.textContent = "Loading log…";
         try {
             const data = await consoleRequest(vm,false);
-            if(selected===vm) output.textContent = data.output.replace(/\x1b\[[0-9;]*[a-zA-Z]/g,"") || "No boot output yet.";
+            if(selected===vm) output.textContent = data.output.replace(/\x1b\[[0-9;]*[a-zA-Z]/g,"") || "No output yet.";
         } catch(e) { if(selected===vm) output.textContent=e.message; }
     };
     openVnc.onclick = async () => {
@@ -125,7 +125,7 @@
         button.onclick=()=>{
             selected=vm;
             consoleBox.querySelector("h2").textContent=vm.name+" · Console";
-            info.textContent="Last 100 lines · Interactive console uses the guest login.";
+            info.textContent="Latest 100 lines of boot output.";
             openVnc.disabled=!["ACTIVE","REBOOT","HARD_REBOOT"].includes(vm.status);
             consoleBox.showModal();
             readLog.onclick();
@@ -151,7 +151,7 @@
         if(vm.status==="ACTIVE"){
             const reset=document.createElement("button");
             reset.type="button";
-            reset.textContent="Reset Console Password";
+            reset.textContent="Password";
             reset.onclick=()=>window.resetConsolePassword(vm);
             bar.append(reset);
         }
