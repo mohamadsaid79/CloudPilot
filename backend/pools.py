@@ -1,4 +1,6 @@
 """Local dashboard adapter for the dedicated HAProxy instance."""
+import base64
+import hashlib
 import json
 import re
 import subprocess
@@ -16,6 +18,20 @@ KEY = Path.home()/'.ssh'/'cloudpilot-pools'
 HOST = '192.168.56.10'
 
 
+def nova_proof(log):
+    """Pin the ED25519 key printed by cloud-init only when its Nova fingerprint agrees."""
+    matches = re.findall(r'SHA256:([a-zA-Z0-9+/]{43})[^\r\n]*?\(ED25519\)', log)
+    if not matches:
+        return None
+    fingerprint = matches[-1]
+    for block in reversed(re.findall(r'BEGIN SSH HOST KEY KEYS-----(.*?)-----END SSH HOST KEY KEYS',log,re.S)):
+        for encoded in re.findall(r'(?<!\S)ssh-ed25519[ \t]+([A-Za-z0-9+/]{68})(?=\s|$)',block):
+            digest = hashlib.sha256(base64.b64decode(encoded, validate=True)).digest()
+            if base64.b64encode(digest).decode().rstrip("=") == fingerprint:
+                return {"sha256":fingerprint,"public":encoded}
+    return fingerprint
+
+
 def remote(data):
     if not KEY.is_file():
         raise HTTPException(503,'Run python infra/install_pools.py on Windows to connect HAProxy.')
@@ -23,7 +39,7 @@ def remote(data):
     try:
         r = subprocess.run([ssh,'-F','none','-T','-o','StrictHostKeyChecking=yes','-o','BatchMode=yes',
             '-o','IdentitiesOnly=yes','-o','ConnectTimeout=5','-i',str(KEY),'mo@'+HOST,'pools'],
-            input=json.dumps(data).encode(),capture_output=True,timeout=(200+110*len(data['group']['members']) if data.get('deploy') else 190) if data['op']=='apply' else 10)
+            input=json.dumps(data).encode(),capture_output=True,timeout=(200+110*len(data['group']['members']) if data.get('deploy') else 190) if data['op']=='apply' else (115 if data['op']=='console_reset' else 10))
         payload = json.loads(r.stdout)
         if r.returncode or not isinstance(payload,dict):
             raise ValueError()
@@ -52,7 +68,7 @@ def read():
     try:
         with closing(controls.get_controller()) as conn:
             project = guard.project_id(conn)
-            result['vms'] = [dict(id=v.id,name=v.name,status=v.status,ips=floating(v))
+            result['vms'] = [dict(id=v.id,name=v.name,status=v.status,ips=floating(v),key=getattr(v,'key_name',None))
                              for v in conn.compute.servers(details=True) if v.project_id==project]
     except Exception:
         result.update(vms=[], warning='Nova unavailable. Check controller access before making changes.')
@@ -98,12 +114,16 @@ class Change(Body):
 @router.post('/apply')
 def update(body:Change, request:Request):
     op = request.url.path.rsplit('/',1)[-1]
+    return execute(body, op, request.headers.get('x-control-mode')=='live')
+
+
+def execute(body, op, live):
     if body.group.id=="original":
         if body.delete or body.group.port!=9000:
             raise HTTPException(409,"Keep the original listener on port 9000.")
     elif body.group.port<9200:
         raise HTTPException(422,"Select a managed port from 9200 to 9299.")
-    if op=='apply' and (not enabled() or not body.plan or request.headers.get('x-control-mode')!='live'):
+    if op=='apply' and (not enabled() or not body.plan or not live):
         raise HTTPException(403,'Preview only. Check live settings and review your plan.')
     if body.deploy and body.delete:
         raise HTTPException(409,'Deletion cannot deploy a website.')
@@ -128,9 +148,9 @@ def update(body:Change, request:Request):
                     for member in body.group.members:
                         try:
                             log=conn.compute.get_server_console_output(str(member.id),length=600).get('output','')
-                            matches=re.findall(r'SHA256:([a-zA-Z0-9+/]{43})[^\r\n]*\(ED25519\)',log)
-                            if matches:
-                                payload['fingerprints'][str(member.id)]=matches[-1]
+                            proof=nova_proof(log)
+                            if proof:
+                                payload['fingerprints'][str(member.id)]=proof
                         except Exception:
                             # Older guests can still use an already trusted stack known_hosts entry.
                             pass

@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from backend import nova
 from backend import dashboard_session
 from backend import instances
-from backend import pools
+from backend import pools, onboarding, console_password
 from backend import console
 from backend.guarded_controls import router as guarded_router
 from backend.traffic import Traffic
@@ -105,6 +105,8 @@ app.include_router(console.router)
 app.include_router(guarded_router)
 app.include_router(instances.router)
 app.include_router(pools.router)
+app.include_router(onboarding.router)
+app.include_router(console_password.router)
 
 
 @app.get("/api/status")

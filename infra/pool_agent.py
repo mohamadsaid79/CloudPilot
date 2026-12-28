@@ -474,6 +474,134 @@ def change(req):
     return dict(backup=backup,deployed=report)
 
 
+
+# Only these two console operations are accepted. No supplied shell commands.
+def console_hash(raw):
+    import ctypes
+    import secrets
+    require(isinstance(raw,str) and re.fullmatch(r'[ -~]{16,128}',raw) and raw.strip()==raw,
+            'Invalid console password format.')
+    salt = ''.join(secrets.choice('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789./')
+                   for _ in range(16))
+    crypt = ctypes.CDLL('libcrypt.so.1').crypt
+    crypt.argtypes = [ctypes.c_char_p,ctypes.c_char_p]
+    crypt.restype = ctypes.c_char_p
+    output = crypt(raw.encode('ascii'), ('$6$rounds=500000$'+salt+'$').encode('ascii'))
+    require(output and output.startswith(b'$6$rounds=500000$'), 'Ubuntu password hashing unavailable.')
+    return {'hash':output.decode('ascii')}
+
+
+RESET_CONSOLE = r"""
+import json,os,subprocess,sys,uuid
+from pathlib import Path
+req=json.load(sys.stdin)
+
+def fail(reason):
+    print(json.dumps(dict(reason=reason)))
+    sys.exit()
+
+def root(*args, payload=None):
+    return subprocess.run(['sudo','-n',*args],input=payload,text=True,
+                          capture_output=True,timeout=12)
+
+stage='system'
+try:
+    if not any(line in ('ID=ubuntu','ID="ubuntu"') for line in Path('/etc/os-release').read_text().splitlines()):
+        fail('system')
+    stage='sudo'
+    if root('/usr/bin/true').returncode:
+        fail(stage)
+    stage='identity'
+    # ConfigDrive supplies the Nova instance ID. Use DMI only if cloud-init has no ID.
+    identity=root('/usr/bin/cat','/var/lib/cloud/data/instance-id')
+    if identity.returncode or not identity.stdout.strip():
+        identity=root('/usr/bin/cat','/sys/class/dmi/id/product_uuid')
+    if identity.returncode or str(uuid.UUID(identity.stdout.strip()))!=req['id']:
+        fail(stage)
+    stage='boot'
+    if root('/usr/bin/test','-f','/var/lib/cloud/instance/boot-finished').returncode:
+        fail(stage)
+    stage='account'
+    current=root('/usr/bin/passwd','-S','ubuntu')
+    if current.returncode or not current.stdout.startswith('ubuntu '):
+        fail(stage)
+    stage='policy'
+    peer=os.environ['SSH_CONNECTION'].split()
+    test=root('/usr/sbin/sshd','-T','-C','user=ubuntu,host='+peer[0]+',addr='+peer[0]+',laddr='+peer[2]+',lport='+peer[3])
+    if test.returncode:
+        fail(stage)
+    opts=test.stdout.lower().splitlines()
+    if 'passwordauthentication no' not in opts or 'kbdinteractiveauthentication no' not in opts:
+        fail('ssh')
+    if req['check']:
+        print(json.dumps({'checked':req['id']}))
+        sys.exit()
+    stage='password'
+    if root('/usr/sbin/chpasswd','-e',payload='ubuntu:'+req['hash']+chr(10)).returncode:
+        fail(stage)
+    stage='verify'
+    final=root('/usr/bin/passwd','-S','ubuntu')
+    if final.returncode or not final.stdout.startswith('ubuntu P '):
+        fail(stage)
+    print(json.dumps({'reset':req['id']}))
+except Exception:
+    fail(stage)
+"""
+
+CONSOLE_ERRORS = {
+    'system':'Guest is not a supported Ubuntu image.',
+    'sudo':'The ubuntu user needs non-interactive sudo on this VM.',
+    'identity':'Nova VM ID differs from guest ID or is unreadable. Check Floating IP ownership.',
+    'boot':'Waiting for cloud-init boot-finished. Refresh the boot log.',
+    'account':'Cannot verify the ubuntu account. Check the selected image.',
+    'policy':'Cannot verify the effective sshd configuration. No password changed.',
+    'ssh':'SSH password or keyboard-interactive access is enabled. Reset blocked.',
+    'password':'Ubuntu rejected the password update. Check disk and account state.',
+    'verify':'Password update sent but account status is unconfirmed. Try the console first.',
+}
+
+
+def console_reset(req):
+    ip=ipaddress.IPv4Address(req['ip'])
+    require(ip in NETWORK and 2<=int(str(ip).split('.')[-1])<=254, 'Invalid lab address.')
+    key=str(UUID(req['id']))
+    check = req.get('op')=='console_check'
+    request = dict(id=key,check=check)
+    if not check:
+        value=req['hash']
+        require(re.fullmatch(r'\$6\$rounds=500000\$[A-Za-z0-9./]{16}\$[A-Za-z0-9./]{86}',value),
+                'Unsupported password hash.')
+        request['hash']=value
+    fp=req.get('fingerprint')
+    require(fp is None or re.fullmatch(r'[A-Za-z0-9+/]{43}',fp),'Invalid guest fingerprint.')
+    if __name__=='__main__':
+        import runpy
+        guest=runpy.run_path('/usr/local/lib/cloudpilot_site_deploy.py')['guest']
+    else:
+        from infra.site_deploy import guest
+    try:
+        result=guest(str(ip),RESET_CONSOLE,request,fp)
+    except subprocess.TimeoutExpired:
+        raise ValueError('SSH timed out. Check the VM and console before retrying.') from None
+    except ValueError as exc:
+        msg = str(exc)
+        if msg.startswith('SSH host key unavailable'):
+            raise ValueError('No SSH host key on TCP 22. Check network, security group and guest boot.') from None
+        if msg.startswith('SSH host key differs'):
+            raise ValueError('SSH fingerprint differs from Nova. Verify the VM and Floating IP.') from None
+        if msg.startswith('SSH failed.'):
+            raise ValueError('SSH connection or key authentication failed. Check cloudpilot-key and host trust.') from None
+        raise ValueError('Guest script returned no valid confirmation. Check Python 3 and the console.') from None
+    except Exception:
+        raise ValueError('Ubuntu helper could not run the guest check. Inspect the SSH helper.') from None
+    require(isinstance(result,dict),'No guest confirmation.')
+    if 'reason' in result:
+        raise ValueError(CONSOLE_ERRORS.get(result['reason'],'Unrecognized guest check result.'))
+    field='checked' if check else 'reset'
+    require(result.get(field)==key,'No VM confirmation. Check the console first.')
+    return {field:key}
+
+
 if __name__=='__main__':
     import fcntl
     try:
@@ -484,7 +612,11 @@ if __name__=='__main__':
                     atomic(CFG,render([]))
                 sys.exit(0)
             req = json.loads(sys.stdin.buffer.read(65537))
-            if req['op']=='stats':
+            if req['op']=='console_hash':
+                result=console_hash(req['password'])
+            elif req['op'] in ('console_reset','console_check'):
+                result=console_reset(req)
+            elif req['op']=='stats':
                 fields = ('pxname','svname','status','scur','hrsp_2xx','hrsp_3xx','hrsp_4xx','hrsp_5xx')
                 result = {'rows':[{k:r[k] for k in fields} for r in stats()]}
             else:
