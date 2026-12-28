@@ -77,7 +77,7 @@
             const name = field("Server name", "name");
             name.placeholder = "lab-test-01";
             name.maxLength = 255;
-            window.poolChoices?.(field);
+            const group = window.poolChoices(field);
             submit.disabled = true;
             const original = name;
             error.textContent = "Loading OpenStack options…";
@@ -95,8 +95,27 @@
                 flavor.value = opts.flavors.find(x => x.name === "m1.micro")?.id || flavor.value;
                 network.value = opts.networks.find(x => x.name === "private")?.id || network.value;
                 if (opts.keys.includes("cloudpilot-key")) key.value = "cloudpilot-key";
-                error.textContent = "";
-                submit.disabled = false;
+                const security = window.labSecurity(field);
+                const choose = () => {
+                    const deploy = !!group.value;
+                    security.parentElement.hidden = !deploy;
+                    security.disabled = !deploy;
+                    key.disabled = deploy;
+                    if (deploy) {
+                        image.value = (opts.images.find(i => i.name === "cloudpilot-ubuntu-24.04")
+                            || opts.images.find(i => /ubuntu/i.test(i.name)))?.id || "";
+                        flavor.value = opts.flavors.find(f => f.name === "ds512M")?.id || flavor.value;
+                        key.value = "cloudpilot-key";
+                    }
+                    submit.disabled = deploy && (!live || !opts.keys.includes("cloudpilot-key"));
+                    error.textContent = submit.disabled ? "Live mode and cloudpilot-key are required." : "";
+                    hint.textContent = deploy
+                        ? "Ubuntu · cloudpilot-key · Floating IP · copy static site · verify health · enable traffic. A failed deployment keeps the VM and allocated IP."
+                        : "Standalone VM · No automatic Floating IP or HAProxy changes.";
+                    submit.textContent = deploy ? "Create & deploy" : live ? "Create server" : "Preview";
+                };
+                group.onchange = choose;
+                choose();
             }).catch(e => { if (original.isConnected) error.textContent = e.message; });
         }
         form.onsubmit = async e => {
@@ -104,15 +123,25 @@
             if (busy || submit.disabled) return;
             const body = deleting ? {confirm_id: vm.id} : Object.fromEntries(new FormData(form));
             const pool = body.pool;
+            const security = body.security || null;
+            delete body.security;
             delete body.pool;
             busy = fields.disabled = cancel.disabled = submit.disabled = true;
             paint();
             error.textContent = "Contacting Nova…";
             try {
+                if (pool) {
+                    body.key = "cloudpilot-key";
+                    await window.startJoin({create:body, group:pool, security,
+                        revision:form.elements.pool.dataset.revision});
+                    feedback.textContent = "Deployment queued · " + body.name;
+                    dialog.close();
+                    return;
+                }
                 const data = await api(deleting ? "servers/" + encodeURIComponent(vm.id) : "servers",
                     deleting ? "DELETE" : "POST", body, live);
                 feedback.textContent = (vm?.name || body.name) + " · " + data.message;
-                if (data.id && !deleting && pool) window.queuePoolMember?.(pool, data.id);
+
                 dialog.close();
                 await sync();
             } catch (err) {
@@ -135,7 +164,15 @@
         button.textContent = state?.live ? "Delete" : "Preview deletion";
         button.setAttribute("aria-label", "Delete " + vm.name + " " + vm.id);
         button.onclick = () => open(vm);
-        (node.querySelector(".vm-actions") || node).append(button);
+        const actions = node.querySelector(".vm-actions") || node;
+        actions.append(button);
+        if (vm.status === "ACTIVE") {
+            const join = document.createElement("button");
+            join.type = "button";
+            join.textContent = "IP & deploy";
+            join.onclick = () => window.openJoin(vm.id);
+            actions.append(join);
+        }
     };
     sync();
     setInterval(() => { if (!document.hidden && !document.getElementById("servers").hidden && !busy) sync(); }, 15000);

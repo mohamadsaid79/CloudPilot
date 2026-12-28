@@ -85,6 +85,10 @@ def selected(items, key):
 @router.post("/servers")
 def create(body: Create, request: Request):
     _, live = guarded_controls.settings()
+    return launch(body, live and request.headers.get("x-control-mode") == "live")
+
+
+def launch(body, live, security=None):
     name = body.name.strip()
     if not name or not name.isprintable():
         raise HTTPException(422, "Enter a printable server name.")
@@ -100,13 +104,22 @@ def create(body: Create, request: Request):
             raise HTTPException(422, "Unknown key pair.")
         if image["ram"] > flavor["ram"] or image["disk"] > flavor["disk"]:
             raise HTTPException(422, "Flavor below the image minimum RAM or disk.")
-        if not live or request.headers.get("x-control-mode") != "live":
+        if security and "ubuntu" not in image["name"].lower():
+            raise HTTPException(422, "Select an Ubuntu cloud image for Auto Deploy.")
+        if not live:
             return {"message": "Preview passed. No VM created."}
+        from backend.console_password import create_options
+        extras = create_options(conn, image["name"])
+        if security:
+            extras.update(security_groups=[{"name": security}], config_drive=True)
         vm = conn.compute.create_server(
             name=name, image_id=image["id"], flavor_id=flavor["id"],
             networks=[{"uuid": net["id"]}],
+            **extras,
             **({"key_name": body.key} if body.key else {}))
         key = str(UUID(vm.id))
+        if security:
+            return key
         return JSONResponse({"id": key, "message": "Creation accepted. Watch Nova for ACTIVE or ERROR."},
                             status_code=202)
 

@@ -14,6 +14,7 @@ ORIGIN = "http://127.0.0.1:8080"
 
 class GuardTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch("backend.pools.KEY")).is_file.return_value = False
         app = FastAPI()
         app.include_router(guard.router)
         app.dependency_overrides[guard.verify_admin] = lambda: True

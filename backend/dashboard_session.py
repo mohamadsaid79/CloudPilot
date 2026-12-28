@@ -61,7 +61,7 @@ class DashboardGate:
         elif path in ("/", "/index.html"):
             response = RedirectResponse("/api/dashboard", 303)
         elif path in ("/login.html", "/login.js", "/style.css", "/status.js", "/traffic.js",
-                      "/vm-controls.js", "/instances.js", "/pools.js", "/api/session/login") or valid(req):
+                      "/vm-controls.js", "/instances.js", "/pools.js", "/settings.js", "/api/session/login") or valid(req):
             return await self.app(scope, receive, secure)
         elif path == "/api/dashboard":
             response = RedirectResponse("/login.html", 303)

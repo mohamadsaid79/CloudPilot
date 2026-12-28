@@ -21,18 +21,109 @@
     if(!r.ok) throw Error(typeof data.detail==="string"?data.detail:"Check group fields and member ports.");
     return data;
   }
-  window.queuePoolMember=(group,id)=>{
-    pending[id]=group;savePending();
-    $("instanceResult").textContent+=" · Pending group. Attach a floating IP, then review Auto Deploy in Load Balancers.";
-  };
-  window.poolChoices=async field=>{
-    const choice=field("Load balancer · optional, review after deployment","pool",[["","Standalone"]]);
+
+  function choices(choice,data){
+    choice.dataset.revision=data.revision;
+    for(const g of [data.original,...data.groups]){
+      const option=new Option(g.company+" / "+g.name+" · :"+g.port,g.id);
+      option.disabled=!data.live || data.deploy_version!==1 || g.path!=="/health";
+      choice.add(option);
+    }
+  }
+  window.poolChoices=field=>{
+    const choice=field("Load balancer · automatic deployment","pool",[["","Standalone"]]);
     choice.required=false;
-    try {
-      const data=state || await api();
-      if(choice.isConnected) for(const g of [data.original,...data.groups]) choice.add(new Option(g.company+" / "+g.name,g.id));
-    } catch { choice.title="Connect the Ubuntu agent to choose a group."; }
+    api().then(data=>choices(choice,data)).catch(()=>choice.add(new Option("Agent offline · standalone only","")));
+    return choice;
   };
+  async function jobsApi(path="",body){
+    const r=await fetch("/api/onboarding"+path,{method:body?"POST":"GET",cache:"no-store",
+      headers:{"Content-Type":"application/json","X-CloudPilot":"dashboard","X-Control-Mode":"live"},
+      body:body?JSON.stringify(body):undefined});
+    if(r.status===401) location.replace("/login.html#servers");
+    const data=await r.json();
+    if(!r.ok) throw Error(typeof data.detail==="string"?data.detail:"Check deployment options.");
+    return data;
+  }
+  window.labSecurity=field=>{
+    const select=field("Security group","security",[["","Auto · cloudpilot-web"]]);
+    select.required=false;
+    jobsApi("/security").then(groups=>{
+      for(const g of groups)select.add(new Option(g.name+" · "+g.id.slice(0,8),g.id));
+    }).catch(()=>select.title="Check Neutron permissions");
+    return select;
+  };
+  let last="",watching=false;
+  async function watch(){
+    if(watching)return;
+    watching=true;
+    try {
+      const jobs=await jobsApi();
+      const job=jobs[0];
+      if(!job)return;
+      for(const id of ["serverDeployment","poolDeployment"]){
+        const box=$(id);
+        box.hidden=false;
+        box.className="deployment "+job.status;
+        box.textContent=[job.name,job.ip,job.status.toUpperCase(),job.message,
+          job.status==="failed" && job.server?"Check Servers · IP & deploy to retry on the existing VM.":""].filter(Boolean).join(" · ");
+      }
+      if(last!==job.status+job.id && job.status!=="running" && active() && !dlg.open)load();
+      last=job.status+job.id;
+    }catch(e){for(const id of ["serverDeployment","poolDeployment"]){
+      $(id).hidden=false;$(id).textContent="Deployment status unavailable · "+e.message;
+    }}finally{watching=false;}
+  }
+  window.startJoin=async body=>{await jobsApi("",body);watch();};
+  setInterval(()=>{if(!document.hidden && (active()||location.hash==="#servers"))watch();},4000);
+  watch();
+  const join=$("joinDialog"), jf=join.querySelector("form");
+  window.openJoin=async (id,group=null)=>{
+    const info=$("joinInfo"), submit=$("joinSubmit"), fields=jf.querySelector("fieldset");
+    fields.replaceChildren();
+    submit.disabled=true;
+    info.textContent="Checking project and load balancers…";
+    join.showModal();
+    try{
+      const data=await api();
+      if(!join.open)return;
+      const v=data.vms.find(x=>x.id===id);
+      if(!v||v.status!=="ACTIVE")throw Error("Refresh and wait for ACTIVE.");
+      $("joinName").textContent=v.name+" · "+id.slice(0,8);
+      function field(title,name,options){
+        const label=text("label",title), select=element("select","");
+        select.name=name;
+        for(const [value,title] of options)select.add(new Option(title,value));
+        label.append(select);fields.append(label);return select;
+      }
+      const pool=field("Destination","pool",[["","Assign Floating IP only"]]);
+      choices(pool,data);
+      const sg=window.labSecurity(field);
+      if(group)pool.value=group;
+      function update(){
+        sg.parentElement.hidden=!pool.value;
+        const reason=!data.live?"Enable live VM and pool controls.":pool.value && v.key!=="cloudpilot-key"?
+          "Deployment requires cloudpilot-key. This VM uses "+(v.key||"no key")+".":pool.selectedOptions[0]?.disabled?
+          "Requires Auto Deploy v1 and /health.":!pool.value&&v.ips.length?"Floating IP already assigned. Select a group to deploy.":"";
+        submit.disabled=!!reason;
+        submit.textContent=pool.value?"Deploy & join":"Assign Floating IP";
+        info.textContent=reason||(pool.value?
+          "Ubuntu only · "+(v.ips[0]||"Allocate a Floating IP")+" · add security group, copy static files, check health, then route traffic. VM and IP are kept on failure.":
+          "Attach a lab address. Existing firewall rules will apply. No traffic changes.");
+      }
+      pool.onchange=update;update();
+      jf.onsubmit=async event=>{
+        event.preventDefault();
+        if(submit.disabled)return;
+        submit.disabled=true;
+        try{
+          await window.startJoin({server:id,group:pool.value||null,security:pool.value?sg.value||null:null,revision:data.revision});
+          join.close();
+        }catch(e){info.textContent=e.message;submit.disabled=false;}
+      };
+    }catch(e){info.textContent=e.message;}
+  };
+  $("joinClose").onclick=()=>join.close();
   function button(label,fn,cls=""){
     const b=text("button",label,cls); b.type="button"; b.onclick=fn; return b;
   }
@@ -133,7 +224,7 @@
     for(const ip of v.ips) addr.add(new Option(ip,ip));
     if(m && !v.ips.includes(m.ip)) addr.add(new Option("Missing · "+m.ip,m.ip));
     if(m)addr.value=m.ip;
-    if(!v.ips.length&&!m){addr.add(new Option("Unavailable",""));check.disabled=true;}
+    if(!v.ips.length&&!m){addr.add(new Option("Needs Floating IP",""));check.disabled=true;}
     const port=control("Port","number",m?.port||f.defaultPort.value),weight=control("Weight","number",m?.weight||1);
     weight.max=256;
     const drain=control("Drain","checkbox",m?.drain);
@@ -141,6 +232,13 @@
     check.onchange=()=>{if(!m)port.value=f.defaultPort.value;toggle();};toggle();
     picks.push(()=>check.checked?{id:v.id,ip:addr.value,port:+port.value,weight:+weight.value,drain:drain.checked}:null);
     $("poolMembers").append(row);
+    if(!m && !deleting && editing){
+      const action=button(v.status==="ACTIVE"?"IP & deploy · "+v.name:"Wait for ACTIVE · "+v.name,()=>{
+        dlg.close();window.openJoin(v.id,editing.id);
+      });
+      action.disabled=v.status!=="ACTIVE";
+      $("poolMembers").append(action);
+    }
   }
   function edit(){
     reviewed=null;$("poolReview").hidden=true;$("poolFields").hidden=deleting;

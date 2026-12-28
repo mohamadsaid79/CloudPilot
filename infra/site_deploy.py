@@ -1,4 +1,5 @@
 """Static site provisioning for the CloudPilot Ubuntu lab. No client-supplied commands."""
+import re
 import base64
 import hashlib
 import json
@@ -147,27 +148,57 @@ print(json.dumps(dict(checksum=req['checksum'])))
 '''
 
 
+def verified_key(ip, proof, prefix):
+    # Nova supplies either the fingerprint alone or the public key plus fingerprint.
+    fingerprint = proof.get('sha256') if isinstance(proof, dict) else proof
+    if not isinstance(fingerprint, str) or not re.fullmatch(r'[A-Za-z0-9+/]{43}',fingerprint):
+        raise ValueError('Invalid Nova SSH fingerprint.')
+    if isinstance(proof,dict):
+        keys = {proof['public'].encode('ascii')}
+    else:
+        try:
+            scan=subprocess.run(prefix+['/usr/bin/ssh-keyscan','-T','12','-t','ed25519',ip],
+                                capture_output=True,timeout=17)
+        except subprocess.TimeoutExpired:
+            raise ValueError('SSH host key unavailable. Timed out waiting for ED25519.') from None
+        keys=set()
+        for line in scan.stdout.splitlines():
+            fields=line.strip().split()
+            if not fields or fields[0].startswith(b'#'):
+                continue
+            if len(fields)>=3 and fields[0] in (ip.encode(),b'['+ip.encode()+b']:22') and fields[1]==b'ssh-ed25519':
+                keys.add(fields[2])
+        if not keys:
+            raise ValueError('SSH host key unavailable. No ED25519 response from TCP 22.')
+    if len(keys)!=1:
+        raise ValueError('SSH host key differs from Nova. Conflicting key records.')
+    encoded=keys.pop()
+    try:
+        blob=base64.b64decode(encoded,validate=True)
+    except ValueError:
+        raise ValueError('Invalid SSH key encoding.') from None
+    if len(blob)!=51 or not blob.startswith(b'\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20'):
+        raise ValueError('Invalid SSH key format.')
+    actual=base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip('=')
+    if actual!=fingerprint:
+        raise ValueError('SSH host key differs from Nova.')
+    return ip.encode()+b' ssh-ed25519 '+base64.b64encode(blob)+b'\n'
+
+
 def guest(ip, script, data, fingerprint=None):
     prefix=['/usr/sbin/runuser','-u','stack','--']
     with tempfile.TemporaryDirectory() as directory:
         known='/opt/stack/.ssh/known_hosts'
         if fingerprint:
-            # Compare the single guest host key to the ED25519 fingerprint from Nova.
-            scan=subprocess.run(prefix+['/usr/bin/ssh-keyscan','-T','5','-t','ed25519',ip],
-                                capture_output=True,timeout=10)
-            fields=scan.stdout.split()
-            if len(fields)!=3 or fields[:2]!=[ip.encode(),b'ssh-ed25519']:
-                raise ValueError('SSH host key unavailable. Check TCP 22 and guest boot.')
-            actual=base64.b64encode(hashlib.sha256(base64.b64decode(fields[2],validate=True)).digest()).decode().rstrip('=')
-            if actual!=fingerprint:
-                raise ValueError('SSH host key differs from Nova.')
             known=directory+'/known'
-            Path(known).write_bytes(scan.stdout)
+            Path(known).write_bytes(verified_key(ip, fingerprint, prefix))
             Path(known).chmod(0o644)
             Path(directory).chmod(0o711)
         args=prefix+['/usr/bin/ssh','-F','none','-T','-o','BatchMode=yes','-o','IdentitiesOnly=yes',
                      '-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+known,
-                     '-o','ConnectTimeout=8','-i','/opt/stack/.ssh/cloudpilot-key','ubuntu@'+ip,
+                     *(['-o','HostKeyAlgorithms=ssh-ed25519','-o','GlobalKnownHostsFile=/dev/null',
+                        '-o','UpdateHostKeys=no'] if fingerprint else []),
+                     '-o','ConnectTimeout=12','-i','/opt/stack/.ssh/cloudpilot-key','ubuntu@'+ip,
                      '/usr/bin/python3 -I -c '+shlex.quote(script)]
         with tempfile.TemporaryFile() as out:
             result=subprocess.run(args,input=json.dumps(data).encode(),stdout=out,stderr=subprocess.PIPE,timeout=85)
