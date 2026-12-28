@@ -4,18 +4,19 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>CloudPilot · Overview</title>
-    <link rel="stylesheet" href="/style.css?v=9" />
+    <link rel="stylesheet" href="/style.css?v=11" />
     <script>
       try {
         document.documentElement.dataset.theme =
           localStorage.getItem("cp-theme") === "light" ? "light" : "dark";
       } catch {}
     </script>
-    <script src="/vm-controls.js?v=9" defer></script>
-    <script src="/instances.js?v=9" defer></script>
-    <script src="/status.js?v=9" defer></script>
-    <script src="/traffic.js?v=9" defer></script>
-    <script src="/pools.js?v=9" defer></script>
+    <script src="/vm-controls.js?v=11" defer></script>
+    <script src="/instances.js?v=11" defer></script>
+    <script src="/status.js?v=11" defer></script>
+    <script src="/traffic.js?v=11" defer></script>
+    <script src="/pools.js?v=11" defer></script>
+    <script src="/settings.js?v=12" defer></script>
   </head>
   <body>
     <aside>
@@ -63,6 +64,46 @@
           <div class="fresh" id="fresh"></div>
         </div>
         <div id="notice" hidden></div>
+        <section id="settings" hidden>
+          <div class="console-grid">
+            <article>
+              <div class="pool-row"><h2>Default console password</h2><strong id="defaultState">Checking…</strong></div>
+              <p class="muted">Applies to new Ubuntu servers in this project, including standalone VMs. Existing servers keep their own passwords.</p>
+              <form id="defaultConsole" class="console-fields" autocomplete="off">
+                <div class="console-inputs"></div>
+                <div class="pool-buttons">
+                  <button class="button primary" disabled>Save default</button>
+                  <button type="button" id="disableConsole" hidden>Disable for new servers</button>
+                </div>
+                <p role="status" class="muted"></p>
+              </form>
+            </article>
+            <article>
+              <h2>Console access</h2>
+              <div class="console-item">Guest account <code>ubuntu</code></div>
+              <div class="console-item">SSH <span>Key only</span></div>
+              <div class="console-item">Setup <span>First boot · cloud-init</span></div>
+              <p class="muted">Use a dedicated lab password. Sharing one password puts every VM using it at risk if it leaks. The password hash travels in the VM’s configuration data.</p>
+              <a href="#servers">Reset a password in Servers ↗</a>
+            </article>
+          </div>
+        </section>
+        <dialog class="instance-dialog" id="passwordDialog" aria-labelledby="passwordTitle">
+          <h2 id="passwordTitle">Reset Console Password</h2>
+          <p id="passwordVM"></p>
+          <form class="console-fields" autocomplete="off">
+            <label>New password
+              <select name="mode">
+                <option value="custom">Set a custom password</option>
+                <option value="default">Use project default</option>
+              </select>
+            </label>
+            <div class="console-inputs"></div>
+            <p class="muted">Only this VM’s ubuntu console login changes. No restart or SSH key change.</p>
+            <p role="status" class="muted"></p>
+            <footer><button type="button">Cancel</button><button type="button" id="consoleCheck" disabled>Check access</button><button type="submit" class="button primary" disabled>Reset password</button></footer>
+          </form>
+        </dialog>
         <section id="pools" hidden>
           <div class="pool-tools">
             <select id="poolCompany" aria-label="Company"></select>
@@ -70,7 +111,7 @@
             <button id="poolNew" class="button primary" disabled>+ Load balancer</button>
           </div>
           <p id="poolMessage" role="status"></p>
-          <div id="poolList"></div>
+          <p hidden role="status" id="poolDeployment"></p><div id="poolList"></div>
           <dialog id="poolEditor" class="instance-dialog" aria-labelledby="poolTitle">
             <form id="poolForm">
               <h2 id="poolTitle">Create load balancer</h2>
@@ -85,7 +126,7 @@
                 </div>
                 <h3>OpenStack members</h3>
                 <label class="pool-check auto-deploy" id="deployRow"><input type="checkbox" id="autoDeploy" checked> Auto Deploy · Copy the static site to new Ubuntu members before routing</label>
-                <p class="muted">New targets need a floating IP. Auto Deploy requires Ubuntu, cloudpilot-key and /health. Apply Drain before removing a member.</p>
+                <p class="muted">Use IP &amp; deploy for one VM with the saved group settings. Unsaved edits will be discarded. Auto Deploy requires Ubuntu, cloudpilot-key and /health. Apply Drain before removing a member.</p>
                 <div id="poolMembers"></div>
               </div>
               <div id="poolReview" hidden></div>
@@ -166,7 +207,7 @@
               <span id="stream">Connecting</span> · <span id="lastChecked">Waiting</span>
             </div>
           </div>
-          <div class="instance-tools"><span id="instanceResult" role="status"></span><button type="button" class="button primary" disabled id="createInstance">+ Create server</button></div>
+          <p hidden role="status" id="serverDeployment"></p><div class="instance-tools"><span id="instanceResult" role="status"></span><button type="button" class="button primary" disabled id="createInstance">+ Create server</button></div>
           <div id="members" class="server-grid"></div>
           <article>
             <div class="section-header">
@@ -246,5 +287,14 @@
         <footer>CloudPilot <span>OpenStack Nova · HAProxy</span></footer>
       </div>
     </main>
+    <dialog class="instance-dialog" id="joinDialog" aria-labelledby="joinName">
+      <form>
+        <h2 id="joinName">IP &amp; deploy</h2>
+        <fieldset></fieldset>
+        <p role="status" class="muted" id="joinInfo"></p>
+        <footer><button type="button" id="joinClose">Cancel</button>
+        <button class="button primary" id="joinSubmit" disabled>Deploy &amp; join</button></footer>
+      </form>
+    </dialog>
   </body>
 </html>

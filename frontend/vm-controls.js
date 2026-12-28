@@ -148,6 +148,13 @@
             bar.append(button);
         }
         bar.append(consoleButton(vm));
+        if(vm.status==="ACTIVE"){
+            const reset=document.createElement("button");
+            reset.type="button";
+            reset.textContent="Reset Console Password";
+            reset.onclick=()=>window.resetConsolePassword(vm);
+            bar.append(reset);
+        }
         node.append(bar);
         if (!scheduled) {
             scheduled = true;

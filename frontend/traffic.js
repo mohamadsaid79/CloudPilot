@@ -13,6 +13,7 @@ const pages = {
   ],
   pools: ["Load Balancers", "Companies, sites and HTTP listeners", "M12 2v6M4 15V9h16v6M1 15h6v6H1z M17 15h6v6h-6z"],
   incidents: ["Incidents", "Server recovery and full pool outages", "M12 3 1.8 21h20.4z M12 9v5 M12 17v.1"],
+  settings: ["Settings", "Ubuntu console access · Project defaults", "M4 5h16M4 12h16M4 19h16M8 3v4M16 10v4M10 17v4"],
   reports: ["Reports", "Export an operations snapshot", "M5 3h9l5 5v13H5z M14 3v6h5 M9 13h6 M9 17h4"],
 };
 const icons = {
@@ -380,13 +381,13 @@ function renderPage() {
     : disabled
       ? "HAProxy disabled"
       : "HAProxy offline";
-  $("notice").hidden = page === "servers" || live || !feed;
+  $("notice").hidden = page === "settings" || page === "servers" || live || !feed;
   $("notice").textContent = disabled
     ? "Traffic is disabled. Enable HAProxy metrics, start the SSH tunnel and launch the dashboard with --lab."
     : "HAProxy statistics unavailable. Check the SSH tunnel on port 9101. Monitoring gaps are excluded from recovery times.";
   $("fresh").className = "fresh" + (live ? " live" : "");
   $("fresh").replaceChildren();
-  if (page !== "servers") {
+  if (page !== "servers" && page !== "settings") {
     if (live) $("fresh").append(dot("var(--mint)"));
     $("fresh").append(live ? "Live · " + clock(at) : feed ? "No live traffic" : "Connecting…");
   }

@@ -15,6 +15,8 @@ HEADERS = {"Origin": auth.ORIGIN, "X-CloudPilot": "dashboard", "X-Control-Mode":
 
 class Instances(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch("backend.pools.KEY")).is_file.return_value = False
+        self.enterContext(patch("backend.console_password.DIRECTORY")).exists.return_value = False
         self.enterContext(patch.object(mod.guarded_controls, "_deleting", {}))
         self.enterContext(patch.object(auth, "_sessions", {"lab": float("inf")}))
         self.mode = self.enterContext(patch.object(mod.guarded_controls, "settings",
