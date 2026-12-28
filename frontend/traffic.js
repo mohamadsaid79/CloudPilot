@@ -62,22 +62,8 @@ function pill(label, color) {
   x.prepend(element("i", ""));
   return x;
 }
-function link(name) {
-  const url = feed?.links?.[name];
-  if (!url) return null;
-  const target = new URL(url);
-  if (target.protocol !== "http:" || target.hostname !== "127.0.0.1") return null;
-  const a = element("a", "open", "Open :" + target.port + " ↗");
-  a.href = url;
-  a.target = "_blank";
-  a.rel = "noopener noreferrer";
-  return a;
-}
-window.currentVmLinks = () => [feed?.links, window.cloudpilotWebMap?.()];
-window.vmLink = (vm) => {
-  const name = window.cloudpilotWebMap?.()[vm.id];
-  return name ? link(name) : null;
-};
+const displayName = key => feed?.names?.[key] ?? key;
+const scopeTitle = () => feed?.groups?.find(g=>g.id===feed.group)?.title || "";
 function table(id, headers, data, empty = "Waiting for HAProxy statistics") {
   const target = $(id);
   if (!data.length) {
@@ -122,22 +108,22 @@ function metrics(id, list) {
 // Bound keys to the fixed view IDs, never to timestamps or sample counts.
 const viewKeys = new Map();
 function changed(id, values) {
-  const next = JSON.stringify(values);
+  const next = JSON.stringify([feed?.group,feed?.names,values]);
   if (viewKeys.get(id) === next) return false;
   viewKeys.set(id, next);
   return true;
 }
-function trafficTable(id, small = false, report = false) {
-  if (!changed(id, [feed?.links, rows().map(([name, v]) => [name, v.ok, v.failed, v.status])])) return;
+function trafficTable(id, small = false) {
+  if (!changed(id, [rows().map(([name, v]) => [name, v.ok, v.failed, v.status])])) return;
   const sum = rows().reduce((s, [, v]) => s + v.total, 0);
   const heading = ["Server", "HTTP health", "Responses", "Share"];
   if (!small) heading.push("2xx + 3xx", "4xx + 5xx");
-  if (!report) heading.push("Direct link");
+
   table(
     id,
     heading,
     rows().map(([name, v]) => {
-      const server = element("span", "name", name);
+      const server = element("span", "name", displayName(name));
       server.prepend(icon("servers"));
       const data = [
         server,
@@ -146,7 +132,7 @@ function trafficTable(id, small = false, report = false) {
         percent(v.total, sum),
       ];
       if (!small) data.push(fmt(v.ok), fmt(v.failed));
-      if (!report) data.push(link(name));
+
       return data;
     }),
   );
@@ -160,7 +146,7 @@ function incidentTable(id, events) {
       const state = e.state === "down" && !signal() ? "unknown" : e.state;
       const time = state === "down" ? e.seconds : state === "recovered" ? e.seconds : null;
       return [
-        e.name === "BACKEND" ? "Pool" : e.name,
+        e.name === "BACKEND" ? "Pool" : displayName(e.name),
         pill(
           state[0].toUpperCase() + state.slice(1),
           state === "recovered" ? "ok" : state === "down" ? "bad" : "warn",
@@ -198,7 +184,7 @@ function distribution() {
     const line = element("div", "share");
     line.append(
       dot(palette[i]),
-      name,
+      displayName(name),
       element("b", "", fmt(v.total)),
       element("small", "", percent(v.total, total)),
     );
@@ -244,7 +230,7 @@ function showPoint(plot) {
     if (Math.abs(xs[i] - pointer) < Math.abs(xs[index] - pointer)) index = i;
   }
   const d = data[index];
-  tip.textContent = clock(d.at) + " · " + keys.map((k) => k + " " + fmt(d.delta?.[k])).join(" · ");
+  tip.textContent = clock(d.at) + " · " + keys.map((k) => displayName(k) + " " + fmt(d.delta?.[k])).join(" · ");
   tip.hidden = false;
 }
 
@@ -332,26 +318,26 @@ function recovery(id) {
   ]);
 }
 function inventory() {
-  return novaState === "connected" ? samples.at(-1).servers : null;
+  return novaState === "connected" ? samples.at(-1).servers.filter(vm=>!feed?.servers||feed.servers.includes(vm.id)) : null;
 }
 function report() {
   const vms = inventory();
   $("reportDate").textContent = stamp(Date.now());
   $("reportScope").textContent =
-    "Last proxy sample " +
+    scopeTitle() + " · Last proxy sample " +
     stamp(feed?.current?.at) +
     " · Monitor started " +
     stamp(feed?.started) +
     " · Counter resets observed " +
     (feed?.resets ?? "—") +
-    ". Totals cover the current proxy counters. Recovery history holds up to 100 events per dashboard process.";
+    ". Totals cover the current proxy counters. SQLite retains the latest 100 incidents per listener.";
   const f = feed?.current?.front;
   table(
     "reportTotals",
     ["Responses", "Successful", "Failed", "Success rate"],
     f ? [[fmt(f.total), fmt(f.ok), fmt(f.failed), percent(f.ok, f.total)]] : [],
   );
-  trafficTable("reportTraffic", false, true);
+  trafficTable("reportTraffic");
   const [count, , closed, avg] = stats();
   $("reportStats").textContent =
     count +
@@ -371,6 +357,7 @@ function report() {
   );
 }
 function renderPage() {
+  $("scopeRow").hidden=!feed?.groups?.length||!["overview","traffic","incidents","reports"].includes(page);
   if (document.hidden) return;
   const live = signal(),
     disabled = feed?.state === "disabled",
@@ -384,7 +371,7 @@ function renderPage() {
   $("notice").hidden = page === "settings" || page === "servers" || live || !feed;
   $("notice").textContent = disabled
     ? "Traffic is disabled. Enable HAProxy metrics, start the SSH tunnel and launch the dashboard with --lab."
-    : "HAProxy statistics unavailable. Check the SSH tunnel on port 9101. Monitoring gaps are excluded from recovery times.";
+    : "Statistics unavailable. Check the listener, agent and SSH connection. Monitoring gaps are excluded from recovery times.";
   $("fresh").className = "fresh" + (live ? " live" : "");
   $("fresh").replaceChildren();
   if (page !== "servers" && page !== "settings") {
@@ -400,7 +387,7 @@ function renderPage() {
     distribution();
     if (changed("legend", rows().map(([key]) => key))) $("legend").replaceChildren(
       ...rows().map(([key], i) => {
-        const n = element("span", "", key);
+        const n = element("span", "", displayName(key));
         n.prepend(dot(palette[i]));
         return n;
       }),
@@ -428,19 +415,19 @@ function renderPage() {
   else if (page === "servers") paintServers();
 }
 function download(type) {
-  const snapshot = { generated: new Date().toISOString(), nova: inventory(), traffic: feed };
+  const snapshot = { generated: new Date().toISOString(), nova: inventory(), traffic: {...feed, groups:undefined, title:scopeTitle()} };
   const lines = [
     ["section", "target", "state", "start_utc", "end_utc", "duration_s", "successful", "failed", "total"],
   ];
   const f = feed?.current?.front;
   if (f) lines.push(["traffic", "frontend", "", feed.current.at, "", "", f.ok, f.failed, f.total]);
   rows().forEach(([k, v]) =>
-    lines.push(["traffic", k, v.status, feed.current.at, "", "", v.ok, v.failed, v.total]),
+    lines.push(["traffic", displayName(k), v.status, feed.current.at, "", "", v.ok, v.failed, v.total]),
   );
   incidents().forEach((i) =>
     lines.push([
       "incident",
-      i.name,
+      displayName(i.name),
       i.state,
       i.start,
       i.end,
@@ -451,7 +438,11 @@ function download(type) {
     ]),
   );
   const text =
-    type === "json" ? JSON.stringify(snapshot, null, 2) : lines.map((r) => r.join(",")).join("\r\n");
+    type === "json" ? JSON.stringify(snapshot, null, 2) : lines.map((r,i) => [i?scopeTitle():"listener",...r].map(v=>{
+      const raw=String(v??"");
+      const safe=/^\s*[=+@-]/.test(raw)?"'"+raw:raw;
+      return '"'+safe.replaceAll('"','""')+'"';
+    }).join(",")).join("\r\n");
   const a = element("a", "");
   a.download = "cloudpilot-" + Date.now() + "." + type;
   a.href = URL.createObjectURL(new Blob([text], { type: type === "json" ? "application/json" : "text/csv" }));
@@ -518,7 +509,18 @@ theme();
 route();
 
 // Keep one outstanding poll. The backend samples continuously even with no viewer.
-let pollTimer, pendingPoll;
+let pollTimer, pendingPoll, selectedGroup="";
+function choose(id){
+  selectedGroup=id;
+  pendingPoll?.abort();
+  pendingPoll=null;
+  feed=null;
+  setVip(null);
+  renderPage();
+  update();
+}
+window.showTraffic=id=>{location.hash="#traffic";choose(id);};
+$("scopeChoice").onchange=e=>choose(e.target.value);
 async function update() {
   if (document.hidden || pendingPoll) return;
   clearTimeout(pollTimer);
@@ -526,12 +528,21 @@ async function update() {
   pendingPoll = controller;
   const timeout = setTimeout(() => controller.abort(), 5000);
   try {
-    const r = await fetch("/api/traffic", { cache: "no-store", signal: controller.signal });
+    const r = await fetch("/api/traffic"+(selectedGroup?"?group="+encodeURIComponent(selectedGroup):""), { cache: "no-store", signal: controller.signal });
+    if(r.status===404 && pendingPoll===controller){
+      selectedGroup="";
+      feed=null;
+      setVip(null);
+    }
     if (!r.ok) throw Error("offline");
     const next = await r.json();
     if (pendingPoll !== controller) return;
     feed = next;
-    if (feed.site) setVip(feed.site);
+    if(changed("scopeChoice",feed.groups)){
+      $("scopeChoice").replaceChildren(...(feed.groups||[]).map(g=>new Option(g.title,g.id)));
+    }
+    if(feed.group)$("scopeChoice").value=feed.group;
+    setVip(feed.site);
     if (feed.state === "disabled" && !location.hash) location.replace("#servers");
   } catch {
     if (pendingPoll !== controller) return;

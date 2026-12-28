@@ -56,7 +56,7 @@ def enabled():
 
 
 def floating(vm):
-    return [a['addr'] for net in (vm.addresses or {}).values() for a in net
+    return [a['addr'] for net in (getattr(vm, "addresses", None) or {}).values() for a in net
             if a.get('OS-EXT-IPS:type')=='floating' and str(a.get('version'))=='4'
             and a.get('addr','').startswith('172.24.4.')]
 
@@ -155,6 +155,7 @@ def execute(body, op, live):
                             # Older guests can still use an already trusted stack known_hosts entry.
                             pass
         result = remote(payload)
-        if body.group.id=="original" and op=="apply":
-            guard._pending = None
+        if op == "apply" and body.deploy and not body.delete:
+            from backend import onboarding
+            onboarding.reconcile(body.group)
         return result

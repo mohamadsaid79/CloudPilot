@@ -34,7 +34,6 @@
         if (!r.ok) throw Error(typeof data.detail === "string" ? data.detail : "Check the form values.");
         return data;
     }
-    window.cloudpilotWebMap = () => state?.web || {};
     function paint() {
         create.disabled = busy || !state;
         create.textContent = state?.live ? "+ Create server" : "Preview creation";
@@ -69,8 +68,7 @@
         submit.className = deleting ? "danger" : "button primary";
         submit.disabled = false;
         if (deleting) {
-            const warning = state.web[vm.id] ?
-                " HAProxy and the floating IP are not updated. Deleting the last healthy server takes the site offline." : "";
+            const warning = " Remove the VM from all load balancers first. The floating IP remains allocated.";
             hint.textContent = vm.name + " · " + vm.id + ". Deletion removes the VM and its local disk." + warning;
         } else {
             hint.textContent = "Private VM only. No floating IP or HAProxy changes. Check available RAM before creating.";
@@ -134,7 +132,7 @@
                     body.key = "cloudpilot-key";
                     await window.startJoin({create:body, group:pool, security,
                         revision:form.elements.pool.dataset.revision});
-                    feedback.textContent = "Deployment queued · " + body.name;
+                    feedback.textContent = "";
                     dialog.close();
                     return;
                 }

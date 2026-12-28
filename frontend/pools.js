@@ -1,17 +1,13 @@
 (() => {
   const dlg=$("poolEditor"), form=$("poolForm"), f=form.elements, msg=$("poolMessage");
   let state, counters=[], editing, deleting=false, reviewed, busy=false, reading=false, polling=false;
-  let picks=[], pending={};
-  try { pending=JSON.parse(localStorage.getItem("cp-pending-pools") || "{}") || {}; } catch {}
+  let picks=[], primaryStats;
+  try { localStorage.removeItem("cp-pending-pools"); } catch {}
   const text=(tag,label,cls="")=>element(tag,cls,label);
   const vm=id=>state?.vms.find(v=>v.id===id);
   const key=g=>"cp_"+g.id.replaceAll("-","");
   const active=()=>!document.hidden && location.hash==="#pools";
   const original=g=>g.id==="original";
-  const savePending=()=>{
-    try { localStorage.setItem("cp-pending-pools",JSON.stringify(pending)); }
-    catch { msg.textContent="Pending choices are only available in this tab."; }
-  };
   async function api(path="",body) {
     const r=await fetch("/api/pools"+path,{cache:"no-store",method:body?"POST":"GET",
       headers:{"Content-Type":"application/json","X-CloudPilot":"dashboard","X-Control-Mode":path==="/apply"?"live":"preview"},
@@ -53,20 +49,30 @@
     }).catch(()=>select.title="Check Neutron permissions");
     return select;
   };
-  let last="",watching=false;
+  let lastDismissed="",last="",watching=false;
   async function watch(){
     if(watching)return;
     watching=true;
     try {
       const jobs=await jobsApi();
       const job=jobs[0];
-      if(!job)return;
+      $("deploymentLog").hidden=!job;
+      $("deploymentRows").replaceChildren(...jobs.map(item=>text("p",
+        [new Date(item.started*1000).toLocaleString(),item.name,item.ip,item.status,item.message].filter(Boolean).join(" · "))));
+      if(!job||lastDismissed===job.id+job.status){
+        for(const id of ["serverDeployment","poolDeployment"])$(id).hidden=true;
+        return;
+      }
       for(const id of ["serverDeployment","poolDeployment"]){
         const box=$(id);
         box.hidden=false;
         box.className="deployment "+job.status;
         box.textContent=[job.name,job.ip,job.status.toUpperCase(),job.message,
-          job.status==="failed" && job.server?"Check Servers · IP & deploy to retry on the existing VM.":""].filter(Boolean).join(" · ");
+          ["interrupted","failed"].includes(job.status) && job.server?"Check Servers · IP & deploy to retry on the existing VM.":""].filter(Boolean).join(" · ");
+        if(job.status!=="running")box.append(" ",button("Dismiss",()=>{
+          lastDismissed=job.id+job.status;
+          for(const id of ["serverDeployment","poolDeployment"])$(id).hidden=true;
+        }));
       }
       if(last!==job.status+job.id && job.status!=="running" && active() && !dlg.open)load();
       last=job.status+job.id;
@@ -128,7 +134,7 @@
     const b=text("button",label,cls); b.type="button"; b.onclick=fn; return b;
   }
   function stat(g,m){
-    if(original(g)) return m?feed?.current?.members?.[m.id]:feed?.current?.front;
+    if(original(g)) return m?primaryStats?.members?.[m.id]:primaryStats?.front;
     const r=counters.find(r=>r.pxname===key(g)+(m?"":"_in")&&r.svname===(m?m.id:"FRONTEND"));
     return r && {status:r.status,ok:+r.hrsp_2xx + +r.hrsp_3xx,failed:+r.hrsp_4xx + +r.hrsp_5xx,scur:r.scur};
   }
@@ -158,7 +164,7 @@
       const link=text("a","Open :"+g.port+" ↗");
       link.href="http://"+(g.host||state.host)+":"+g.port+"/"; link.target="_blank";link.rel="noopener noreferrer";
       top.append(link);
-      for(const v of [original(g)?"Original · port locked":"Managed",g.algorithm,"GET "+(g.path||"—"),g.members.length+" members"])
+      for(const v of [original(g)?"Fixed port":"Managed",g.algorithm,"GET "+(g.path||"—"),g.members.length+" members"])
         tags.append(text("span",v));
       tags.append(text("span","","pool-count"));
       const scroll=element("div","pool-scroll"),table=element("table",""),head=table.createTHead().insertRow();
@@ -166,7 +172,7 @@
       const body=table.createTBody();
       for(const m of g.members){
         const row=body.insertRow();
-        const name=original(g)?m.id+" · "+(vm(m.uuid)?.name||state.vms.find(v=>v.ips.includes(m.ip))?.name||"Unmatched"):vm(m.id)?.name||m.id;
+        const name=original(g)?(vm(m.uuid)?.name||state.vms.find(v=>v.ips.includes(m.ip))?.name||"Unmatched"):vm(m.id)?.name||m.id;
         for(const val of [name,m.ip+":"+m.port,"—",m.drain?0:m.weight,"—","—","—"]) row.insertCell().textContent=val;
         row.title=m.id;
       }
@@ -174,12 +180,7 @@
       const actions=element("div","pool-buttons");
       {
         actions.append(button("Edit members & settings",()=>open(g)));
-        for(const [id,k] of Object.entries(pending)) if(k===g.id){
-          const ready=vm(id)?.status==="ACTIVE" && vm(id).ips.length;
-          const b=button((ready?"Review ":"Waiting for ACTIVE + floating IP · ")+(vm(id)?.name||id.slice(0,8)),()=>open(g,false,id));
-          b.disabled=!ready;
-          actions.append(b,button("Dismiss",()=>{delete pending[id];savePending();draw();}));
-        }
+        actions.append(button("View traffic",()=>window.showTraffic(g.id)));
       }
       const copy=button("Copy to new port",()=>open(g,true));
       copy.disabled=!state.ports.length;actions.append(copy);
@@ -191,7 +192,16 @@
   async function poll(){
     if(!active()||!state||polling) return;
     polling=true;
-    try {counters=state.groups.length?await api("/stats"):[];}
+    try {
+      primaryStats=null;
+      const [primary,managed]=await Promise.all([
+        fetch("/api/traffic",{cache:"no-store"}).then(r=>r.json()).catch(()=>null),
+        state.groups.length?api("/stats").catch(()=>null):[]
+      ]);
+      primaryStats=primary?.current;
+      counters=managed||[];
+      if(!managed)msg.textContent="Managed statistics offline. Refresh to reconnect.";
+    }
     catch {counters=[];msg.textContent="Managed statistics offline. Refresh to reconnect."; }
     finally {polling=false;updateStats();}
   }
@@ -204,7 +214,7 @@
       filter.replaceChildren(new Option("All companies",""));
       for(const c of new Set([state.original,...state.groups].map(g=>g.company))) filter.add(new Option(c,c));
       filter.value=Array.from(filter.options).some(o=>o.value===previous)?previous:"";
-      msg.textContent=[note,state.live?"Live changes enabled":"Preview only",state.warning || "New listeners use ports 9200–9299. The original listener stays on :9000."].filter(Boolean).join(" · ");
+      msg.textContent=[note,state.live?"Live changes enabled":"Preview only",state.warning || "New listeners use ports 9200–9299. "].filter(Boolean).join(" · ");
       $("poolNew").disabled=!state.ports.length;
       draw();poll();
     }catch(e){state=null;$("poolList").replaceChildren();msg.textContent=e.message;}
@@ -268,7 +278,7 @@
       member(v,m,v.id===selected);
     }
     if(primary){
-      $("poolError").textContent="Original listener · Changes affect the live site on port 9000.";
+      $("poolError").textContent="Changes affect the live site on port 9000.";
       if(matched!==g.members.length){
         $("poolError").textContent="Some existing addresses do not match Nova. Refresh and verify floating IP ownership before editing.";
         $("poolSubmit").hidden=true;
@@ -280,7 +290,7 @@
   function describe(g){
     if(!g)return "No listener";
     return [g.company+" / "+g.name+" · :"+g.port+" · "+g.algorithm+" · GET "+g.path,
-      ...g.members.map(m=>(m.uuid?m.id+" · "+(vm(m.uuid)?.name||m.uuid):vm(m.id)?.name||m.id)+" → "+m.ip+":"+m.port+(m.drain?" · DRAIN":" · weight "+m.weight))].join("\n");
+      ...g.members.map(m=>(m.uuid?(vm(m.uuid)?.name||m.uuid):vm(m.id)?.name||m.id)+" → "+m.ip+":"+m.port+(m.drain?" · DRAIN":" · weight "+m.weight))].join("\n");
   }
   form.onsubmit=async e=>{
     e.preventDefault();if(busy||$("poolSubmit").hidden)return;
@@ -307,8 +317,7 @@
       }else{
         if(reviewed.deploy) $("poolError").textContent="Copying and verifying the site before routing… Keep this window open.";
         const result=await api("/apply",reviewed);
-        for(const [id,k] of Object.entries(pending)) if(k===reviewed.group.id&&(deleting||reviewed.group.members.some(m=>m.id===id)))delete pending[id];
-        savePending();dlg.close();$("poolCompany").value="";await load((result.deployed?
+        watch();dlg.close();$("poolCompany").value="";await load((result.deployed?
           "Deployed "+result.deployed.files+" files from "+result.deployed.source+" to "+result.deployed.targets.join(", ")+" · ":"")+"Saved · "+result.backup);
       }
     }catch(e){

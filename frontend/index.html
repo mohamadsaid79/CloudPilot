@@ -63,6 +63,9 @@
           </div>
           <div class="fresh" id="fresh"></div>
         </div>
+        <label hidden id="scopeRow" class="pool-tools">Load balancer
+          <select id="scopeChoice" style="max-width:100%"></select>
+        </label>
         <div id="notice" hidden></div>
         <section id="settings" hidden>
           <div class="console-grid">
@@ -207,7 +210,8 @@
               <span id="stream">Connecting</span> · <span id="lastChecked">Waiting</span>
             </div>
           </div>
-          <p hidden role="status" id="serverDeployment"></p><div class="instance-tools"><span id="instanceResult" role="status"></span><button type="button" class="button primary" disabled id="createInstance">+ Create server</button></div>
+          <p hidden role="status" id="serverDeployment"></p><details id="deploymentLog" hidden><summary>Deployment history</summary><div id="deploymentRows"></div></details>
+          <div class="instance-tools"><span id="instanceResult" role="status"></span><button type="button" class="button primary" disabled id="createInstance">+ Create server</button></div>
           <div id="members" class="server-grid"></div>
           <article>
             <div class="section-header">

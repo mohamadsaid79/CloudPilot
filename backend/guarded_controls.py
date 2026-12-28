@@ -1,4 +1,4 @@
-"""Project-scoped control with optional extra checks for the HAProxy pair."""
+"""Project-scoped control with fresh checks for every HAProxy listener."""
 import threading
 from typing import Literal
 from time import monotonic
@@ -26,17 +26,22 @@ def mark_deleting(key):
 
 def settings():
     env = dotenv_values(controls.ENV_FILE, encoding="utf-8-sig", interpolate=False)
-    # Optional mapping for HA checks and direct links, never an access list.
-    values = [env.get("CLOUDPILOT_WEB_" + n) for n in ("01", "02")]
-    if not any(values):
-        return {}, env.get("CLOUDPILOT_CONTROL_MODE") == "live"
-    try:
-        ids = {str(UUID(value or "")): f"web-{i:02}" for i, value in enumerate(values, 1)}
-        if len(ids) != 2:
-            raise ValueError
-    except ValueError:
-        raise HTTPException(503, "Configure two distinct VM IDs") from None
-    return ids, env.get("CLOUDPILOT_CONTROL_MODE") == "live"
+    return {}, env.get("CLOUDPILOT_CONTROL_MODE") == "live"
+
+
+def membership(vm, key):
+    from backend import pools
+    data = pools.remote({"op": "read"})
+    if not isinstance(data.get("groups"), list) or not data.get("original", {}).get("members"):
+        raise HTTPException(503, "Cannot verify load balancer inventory.")
+    addresses = pools.floating(vm)
+    for group in [data["original"], *data["groups"]]:
+        if not group.get("members"):
+            raise HTTPException(503, "Incomplete listener configuration.")
+        targets = {m["id"] for m in group["members"]
+                   if m.get("uuid", m["id"]) == key or m["ip"] in addresses}
+        if targets:
+            yield group, targets
 
 
 def health():
@@ -69,7 +74,7 @@ def server(conn, key):
     return vm
 
 
-def validate(conn, ids, key, action):
+def validate(conn, key, action):
     global _pending
     vm = server(conn, key)
     if action == "start":
@@ -79,43 +84,36 @@ def validate(conn, ids, key, action):
     if vm.status != "ACTIVE":
         raise HTTPException(409, "Stop and reboot require ACTIVE")
     from backend import pools
-    if pools.KEY.is_file():
-        base = pools.remote({"op":"read"})["original"]
-        matched = next((m for m in base["members"] if m.get("uuid")==key or m["ip"] in pools.floating(vm)), None)
-        if not matched:
-            return None
-        rows = health()
-        if not any(m["id"]!=matched["id"] and not m["drain"] and
-                   rows.get(m["id"],{}).get("status")=="UP" for m in base["members"]):
-            raise HTTPException(409, "Keep another healthy member on port 9000.")
-        if _pending:
-            name, downs = _pending
-            if name in rows and rows[name]["downs"]<=downs and rows[name]["status"]=="UP":
-                raise HTTPException(409, "Previous power action not yet observed.")
-            _pending = None
-        name = matched["id"]
-        if rows.get(name,{}).get("status")=="UP" and not matched["drain"]:
-            return (name, rows[name]["downs"])
-        return None
-    if key not in ids:
-        return None
-    peer = next(k for k in ids if k != key)
-    if server(conn, peer).status != "ACTIVE":
-        raise HTTPException(409, "The other VM is not ACTIVE")
-    rows = health()
-    if not all(n in rows for n in ids.values()):
-        raise HTTPException(503, "Incomplete HAProxy membership")
-    if rows[ids[peer]]["status"] != "UP":
-        raise HTTPException(409, "The other web service is not UP")
-    if _pending:
-        name, downs = _pending
-        previous = rows.get(name)
-        if not previous or previous["downs"] <= downs or previous["status"] != "UP":
-            raise HTTPException(409, "Previous operation not confirmed. Verify both VMs and HAProxy.")
-        _pending = None
-    if rows[ids[key]]["status"] != "UP":
-        raise HTTPException(409, "Wait for both services to be UP")
-    return (ids[key], rows[ids[key]]["downs"])
+    managed = None
+    reservations = {}
+    for group, targets in membership(vm, key):
+        gid, port = group["id"], group["port"]
+        if gid == "original":
+            rows = health()
+        else:
+            if managed is None:
+                managed = pools.stats()
+            rows = traffic.managed_rows(group, managed)[1]
+        if not all(m["id"] in rows for m in group["members"]):
+            raise HTTPException(503, f"Incomplete statistics on port {port}.")
+        blocked = set(targets)
+        for token, (downs, when) in list((_pending or {}).items()):
+            scope, name = token
+            if scope != gid:
+                continue
+            row = rows.get(name)
+            if (not row or row["status"] != "UP" or row["downs"] > downs
+                    or (gid != "original" and monotonic() - when > 90)):
+                _pending.pop(token)
+            else:
+                blocked.add(name)
+        if not any(m["id"] not in blocked and not m["drain"] and rows[m["id"]]["status"] == "UP"
+                   and rows[m["id"]].get("stable", True) for m in group["members"]):
+            raise HTTPException(409, f"Keep another healthy, non-draining server on port {port}.")
+        for name in targets:
+            if rows[name]["status"] == "UP":
+                reservations[gid, name] = (rows[name]["downs"], monotonic())
+    return reservations
 
 
 @router.post("/{server_id}/{action}", dependencies=[Depends(verify_admin)])
@@ -124,18 +122,18 @@ def manage(request: Request, server_id: UUID, action: Literal["start", "stop", "
     if (request.headers.get("host") != LOCAL or request.headers.get("origin") != "http://" + LOCAL
             or not request.client or request.client.host != "127.0.0.1"):
         raise HTTPException(403, "Use the local dashboard")
-    ids, live = settings()
+    _, live = settings()
     key = str(server_id)
     if not _lock.acquire(blocking=False):
         raise HTTPException(409, "Another action is being checked")
     try:
         conn = controls.get_controller()
         try:
-            reservation = validate(conn, ids, key, action)
+            reservation = validate(conn, key, action)
             if not live or request.headers.get("x-control-mode") != "live":
                 return {"mode": "preview", "message": "Checks passed. No command sent."}
             if reservation:
-                _pending = reservation
+                _pending = {**(_pending or {}), **reservation}
             operations = {"start": controls.start_server, "stop": controls.stop_server,
                           "reboot": controls.reboot_server}
             operations[action](conn, key)

@@ -15,7 +15,7 @@ HEADERS = {"Origin": auth.ORIGIN, "X-CloudPilot": "dashboard", "X-Control-Mode":
 
 class Instances(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch("backend.pools.KEY")).is_file.return_value = False
+        self.agent = self.enterContext(patch("backend.pools.remote",return_value={"original":{"members":[dict(id="other",ip="172.24.4.88")]}, "groups":[]}))
         self.enterContext(patch("backend.console_password.DIRECTORY")).exists.return_value = False
         self.enterContext(patch.object(mod.guarded_controls, "_deleting", {}))
         self.enterContext(patch.object(auth, "_sessions", {"lab": float("inf")}))
@@ -109,3 +109,8 @@ class Instances(unittest.TestCase):
         self.conn.network.networks.return_value[0].is_router_external=True
         self.assertEqual(self.client.post(URL, json=dict(self.body,name="another")).status_code,422)
         self.nova.create_server.assert_not_called()
+
+    def test_managed_member_cannot_be_deleted(self):
+        self.agent.return_value["groups"]=[dict(port=9231,members=[dict(id=A, ip="172.24.4.2")])]
+        self.assertEqual(self.delete(A).status_code,409)
+        self.nova.delete_server.assert_not_called()

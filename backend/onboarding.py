@@ -16,6 +16,7 @@ LAB = ip_network("172.24.4.0/24")
 KEY = "cloudpilot-key"
 _lock = threading.Lock()
 _jobs = {}
+_store = None
 
 
 class Join(pools.Body):
@@ -98,7 +99,7 @@ def external(conn):
     return matches[0].id
 
 
-def attach(conn, vm, sg):
+def attach(conn, vm, sg, job=None):
     project = guard.project_id(conn)
     ports = [(p, f["ip_address"]) for p in conn.network.ports(device_id=vm.id)
              if p.project_id == project and p.device_id == vm.id and p.device_owner.startswith("compute:")
@@ -115,10 +116,16 @@ def attach(conn, vm, sg):
     else:
         require(not pools.floating(vm), "Nova and Neutron disagree. Refresh before retrying.")
         network = external(conn)
+    if job is not None and job.get("ip"):
+        require(bound and address.floating_ip_address == job["ip"], "Floating IP binding changed. Check Neutron.")
     if sg and sg.id not in (port.security_group_ids or []):
+        if job is not None:
+            report(job, safe=False, message="Attaching the security group")
         conn.compute.add_security_group_to_server(vm.id, sg.name)
     if not bound:
         # One Neutron operation allocates AND binds. Never take a free address reserved by another user.
+        if job is not None:
+            report(job, safe=False, message="Allocating and binding the Floating IP")
         address = conn.network.create_ip(floating_network_id=network, port_id=port.id, fixed_ip_address=fixed)
     ip = address.floating_ip_address
     require(address.port_id == port.id and ip_address(ip) in LAB, "Check the allocation in Neutron.")
@@ -141,13 +148,53 @@ def candidate(conn, group, key, ip):
                        members=members)
 
 
+def flush():
+    if _store is not None:
+        _store.save("deployments", list(_jobs.values()))
+
+
+def reconcile(group):
+    # A successful manual deploy supersedes the failure for this exact VM and listener.
+    with _lock:
+        for job in reversed(list(_jobs.values())):
+            if job["status"] not in ("failed", "interrupted") or job.get("group") != str(group.id):
+                continue
+            if any(str(m.id) == job["server"] and not m.drain and
+                   (not job.get("ip") or m.ip == job["ip"]) for m in group.members):
+                job.update(status="done", message=f"Joined via group editor · port {group.port}")
+                flush()
+                break
+
+
+def restore(store):
+    global _store
+    _store = store
+    _jobs.clear()
+    resume = []
+    for job in store.load("deployments", []):
+        _jobs[job["id"]] = job
+        if job["status"] == "running":
+            if (job.get("server") and job.get("safe") and job.get("expires", 0) > time.time()
+                    and job.get("revision") and pools.enabled()):
+                resume.append(job)
+            else:
+                job.update(status="interrupted", message="Interrupted. Check Servers and group membership before retrying.")
+    flush()
+    for job in resume:
+        body = Join(**{k: job.get(k) for k in ("server", "group", "revision", "security")})
+        threading.Thread(target=run, args=(job, body), daemon=True).start()
+
+
 def report(job, **updates):
     with _lock:
         job.update(updates)
+        if job.get("id") in _jobs:
+            flush()
 
 
 def prepare(job, body):
     live()
+    report(job, message="Checking listener and network policy", safe=True)
     data, group = read(body)
     with instances.controller() as conn:
         sg = policy(conn, body.security, group["members"][0]["port"]) if group else None
@@ -155,9 +202,12 @@ def prepare(job, body):
             external(conn)
     if body.create:
         live()
-        report(job, message="Creating Ubuntu VM with cloudpilot-key")
+        report(job, safe=False, message="Creating Ubuntu VM with cloudpilot-key")
         key = instances.launch(body.create.model_copy(update={"key": KEY}), True, sg.name)
-        report(job, server=key, message="Waiting for Nova")
+        report(job, server=key, safe=True, building=True, message="Waiting for Nova")
+    else:
+        key = str(body.server)
+    if job.get("building"):
         for _ in range(120):
             with instances.controller() as conn:
                 vm = conn.compute.get_server(key)
@@ -167,8 +217,7 @@ def prepare(job, body):
             time.sleep(5)
         else:
             raise HTTPException(409, "Build timed out. Check Servers before retrying.")
-    else:
-        key = str(body.server)
+        report(job, building=False)
     live()
     report(job, message="Checking network and assigning Floating IP")
     with instances.mutation(), instances.controller() as conn:
@@ -178,12 +227,12 @@ def prepare(job, body):
                         for g in [data["original"], *data["groups"]] for m in g["members"]),
                 "Already a pool member. Refresh Load Balancers.")
         report(job, name=vm.name)
-        ip = attach(conn, vm, sg)
-        report(job, ip=ip)
+        ip = attach(conn, vm, sg, job)
+        report(job, ip=ip, safe=True)
     if not group:
         return "Floating IP attached"
     report(job, message="Waiting for Nova to show the Floating IP")
-    deadline = time.monotonic() + 1200
+    deadline = time.monotonic() + min(1200, job.get("expires", time.time()+1200) - time.time())
     while time.monotonic() < deadline:
         live()
         with instances.controller() as conn:
@@ -195,37 +244,55 @@ def prepare(job, body):
     else:
         raise HTTPException(409, "Floating IP not visible in Nova. Refresh and retry.")
     change = pools.Change(group=desired, revision=body.revision, deploy=True)
+    report(job, message="Checking source, members and deployment plan")
     preview = pools.execute(change, "preview", False)
     require(preview.get("plan") and preview.get("deploy") == [ip], "Unexpected deployment targets. Nothing applied.")
     change = pools.Change(**{**change.model_dump(), "plan": preview["plan"]})
     while True:
         live()
-        report(job, message="Copying site and checking health before routing")
+        report(job, safe=False, message="Copying site and verifying HTTP before routing")
         try:
             result = pools.execute(change, "apply", True)
             break
         except HTTPException as err:
-            if time.monotonic() >= deadline or not any(s in str(err.detail) for s in
-                    ("SSH host key unavailable", "SSH failed. Check cloudpilot-key")):
+            # These errors occur before routing. Never replay an ambiguous agent write.
+            retryable = any(s in str(err.detail) for s in (
+                "SSH host key unavailable", "SSH failed. Check cloudpilot-key",
+                "OpenStack temporarily unavailable", "SSH or HTTP verification failed",
+                "Local health check failed"))
+            if time.monotonic() >= deadline or not retryable:
                 raise
-            report(job, message="Waiting for SSH and cloud-init · retries for up to 20 minutes")
+            report(job, safe=True, message=f"{err.detail} · retry in 15s · {int(deadline-time.monotonic())}s left")
             time.sleep(15)
     return f"Deployed {result['deployed']['files']} files · routing on :{group['port']}"
 
 
 def run(job, body):
     try:
-        report(job, status="done", message=prepare(job, body))
+        for attempt in range(4):
+            try:
+                result = prepare(job, body)
+                report(job, status="done", message=result)
+                return
+            except HTTPException as exc:
+                if (attempt == 3 or not job.get("safe") or exc.status_code != 503 or
+                        not str(exc.detail).startswith(("OpenStack temporarily", "SSH agent unavailable"))):
+                    raise
+                if job.get("server"):
+                    body = body.model_copy(update={"server": UUID(job["server"]), "create": None})
+                report(job, message=f"{exc.detail} · retry {attempt+1}/3")
+                time.sleep(5 * (attempt+1))
     except HTTPException as exc:
-        report(job, status="failed", message=str(exc.detail))
+        report(job, status="failed", message=f"{job.get('message', 'Deployment')} · {exc.detail}")
     except Exception:
-        report(job, status="failed", message="Check Nova, Neutron and pool state before retrying.")
+        report(job, status="failed", message=f"{job.get('message', 'Deployment')} · Check Nova, Neutron and pool state.")
 
 
 @router.get("")
 def jobs():
     with _lock:
-        return [dict(job) for job in reversed(list(_jobs.values()))][:5]
+        return [{k: j[k] for k in ("id","name","server","started","ip","group","status","message") if k in j}
+                for j in reversed(list(_jobs.values()))][:25]
 
 
 @router.post("", status_code=202)
@@ -239,8 +306,12 @@ def start(body: Join, request: Request):
         require(not any(j["status"] == "running" for j in _jobs.values()), "Another deployment is running.")
         job = dict(id=str(uuid4()), status="running", server=str(body.server or ""),
                    name=body.create.name if body.create else str(body.server)[:8], message="Checking settings")
+        job.update(group=str(body.group) if body.group else None, revision=body.revision,
+                   security=str(body.security) if body.security else None, expires=time.time()+1800,
+                   started=int(time.time()))
         _jobs[job["id"]] = job
-        if len(_jobs) > 10:
+        if len(_jobs) > 100:
             del _jobs[next(iter(_jobs))]
+        flush()
     threading.Thread(target=run, args=(job, body), daemon=True).start()
     return {"id": job["id"]}

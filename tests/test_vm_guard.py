@@ -14,12 +14,15 @@ ORIGIN = "http://127.0.0.1:8080"
 
 class GuardTests(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch("backend.pools.KEY")).is_file.return_value = False
+        self.group = dict(id="original",port=9000,members=[
+            dict(id=f"web-{n:02}", uuid=k, drain=False, ip=str(n)) for n,k in enumerate([A,B],1)])
+        self.data = dict(original=self.group,groups=[])
+        self.agent=self.enterContext(patch("backend.pools.remote", return_value=self.data))
         app = FastAPI()
         app.include_router(guard.router)
         app.dependency_overrides[guard.verify_admin] = lambda: True
         self.client = TestClient(app, base_url=ORIGIN, client=("127.0.0.1", 4321))
-        self.env = {"CLOUDPILOT_WEB_01": A, "CLOUDPILOT_WEB_02": B}
+        self.env = {}
         self.conn = Mock()
         self.conn.session.get_project_id.return_value = "demo"
         self.vms = {k: SimpleNamespace(id=k, project_id="demo", name=f"cloudpilot-web-0{i}", status="ACTIVE")
@@ -50,7 +53,7 @@ class GuardTests(unittest.TestCase):
         self.vms[B].name = "other"
         self.assertEqual(self.post().status_code, 200)
         self.health.assert_called_once()
-        self.env["CLOUDPILOT_WEB_02"] = A
+        self.agent.side_effect = guard.HTTPException(503, "Agent unavailable")
         self.assertEqual(self.post().status_code, 503)
 
     def test_unhealthy_peer(self):
@@ -101,7 +104,7 @@ class GuardTests(unittest.TestCase):
         self.health.assert_not_called()
 
     def test_no_pair(self):
-        self.env.clear()
+        self.group["members"]=[dict(id="unrelated",ip="172.24.4.12")]
         self.assertEqual(self.post().status_code, 200)
         self.health.assert_not_called()
 
@@ -121,3 +124,27 @@ class GuardTests(unittest.TestCase):
         self.conn.session.get_project_id.return_value = None
         self.assertEqual(self.post().status_code, 403)
         self.conn.compute.stop_server.assert_not_called()
+
+    def test_managed_listener_can_veto_even_with_healthy_primary(self):
+        gid = str(UUID(int=42))
+        members = [dict(id=k,ip=str(i),drain=False) for i,k in enumerate([A,B])]
+        self.data["groups"] = [dict(id=gid,port=9212,members=members)]
+        px = "cp_" + gid.replace("-", "")
+        rows = [dict(pxname=px+("_in" if k=="FRONTEND" else ""),svname=k,status="UP",
+                     scur="0",hrsp_2xx="1",hrsp_3xx="0",hrsp_4xx="0",hrsp_5xx="0")
+                for k in ("FRONTEND","BACKEND",A,B)]
+        self.env["CLOUDPILOT_CONTROL_MODE"]="live"
+        with patch("backend.pools.stats",return_value=rows):
+            for state in ["DOWN","DRAIN","UP 1/2","MAINT"]:
+                rows[2]["status"]=state
+                self.assertEqual(self.post().status_code,409)
+            rows[2]["status"]="UP"
+            members[0]["drain"]=True
+            self.assertEqual(self.post(action="reboot").status_code,409)
+            members[0]["drain"]=False
+            self.conn.compute.stop_server.assert_not_called()
+            self.assertEqual(self.post().status_code,202)
+            self.group["members"]=[dict(id="unrelated",ip="172.24.4.12")]
+            self.assertEqual(self.post(A).status_code,409)
+            rows.pop()
+            self.assertEqual(self.post(A).status_code,503)

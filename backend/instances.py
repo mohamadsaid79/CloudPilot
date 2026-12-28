@@ -37,8 +37,11 @@ def controller():
         code = getattr(exc, "http_status", None) or getattr(exc, "status_code", None)
         messages = {401: "Controller authentication failed.", 403: "Check project quota and permissions.",
                     404: "Resource no longer available.", 409: "Nova reported a resource conflict."}
+        if code in (408, 429, 500, 502, 503, 504) or any(
+                word in type(exc).__name__.lower() for word in ("timeout", "connection", "connectfailure")):
+            raise HTTPException(503, "OpenStack temporarily unavailable. Verify the last operation.") from None
         raise HTTPException(code if code in (403, 404, 409) else 502,
-                            messages.get(code, "Check OpenStack inventory before retrying.")) from None
+                            messages.get(code, "OpenStack request failed. Verify inventory and quotas.")) from None
 
 
 @contextmanager
@@ -71,8 +74,7 @@ def options():
 
 @router.get("/managed-instances")
 def managed():
-    pair, live = guarded_controls.settings()
-    return {"web": pair, "live": live}
+    return {"live": guarded_controls.settings()[1]}
 
 
 def selected(items, key):
@@ -136,14 +138,8 @@ def delete(server_id: UUID, body: Delete, request: Request):
             raise HTTPException(409, "Check VM state and attached volumes before deleting.")
         if not live or request.headers.get("x-control-mode") != "live":
             return {"message": "Preview passed. No VM deleted."}
-        from backend import pools
-        if pools.KEY.is_file():
-            data = pools.remote({"op":"read"})
-            groups = data["groups"]
-            if any(m.get("uuid")==key or m["ip"] in pools.floating(vm) for m in data["original"]["members"]):
-                raise HTTPException(409, "Drain and remove this VM from port 9000 before deleting it.")
-            if any(m["id"] == key for g in groups for m in g["members"]):
-                raise HTTPException(409, "Drain and remove this VM from managed load balancers first.")
+        for group, _ in guarded_controls.membership(vm, key):
+            raise HTTPException(409, f"Drain and remove this VM from port {group['port']} before deleting it.")
         conn.compute.delete_server(key, ignore_missing=False, force=False)
         guarded_controls.mark_deleting(key)
         return JSONResponse({"id": key, "message": "Deletion accepted. Watch Nova for removal."},

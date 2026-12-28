@@ -919,3 +919,10 @@ dialog.vm-console {width:min(900px,94vw)}
 .console-item{display:flex;flex-wrap:wrap;gap:6px;justify-content:space-between;color:var(--muted);border-bottom:1px solid var(--border);padding:15px 0}
 .console-item span,.console-item code{color:var(--text)}
 @media(max-width:820px){.console-grid{grid-template-columns:1fr}}
+
+#scopeRow {margin:0 0 18px; color:var(--muted); font-size:13px}
+#scopeChoice {min-width:0; overflow:hidden; text-overflow:ellipsis}
+#deploymentLog {margin-bottom:14px; font-size:13px}
+#deploymentLog summary {cursor:pointer}
+#deploymentRows {max-height:250px; overflow:auto; overflow-wrap:anywhere}
+#deploymentRows p {padding:6px 0}

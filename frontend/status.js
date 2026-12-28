@@ -67,8 +67,6 @@ function card(vm, history) {
     }
     node.append(title, element("code", "vm-uuid", vm.id), details, strip,
         element("p", "pass-count", active + "/" + known + " observations ACTIVE"));
-    const link = window.vmLink?.(vm);
-    if (link) node.append(link);
     window.addVMControls?.(node, vm);
     window.addDeleteControl?.(node, vm);
     return node;
@@ -118,7 +116,6 @@ let novaState = "connecting";
 let lastFrame = "";
 let paintedHistory = null;
 let paintedState = null;
-let paintedLinks = null;
 
 function render(rows) {
     if (!Array.isArray(rows) || !rows.length) throw Error("Missing history");
@@ -144,15 +141,13 @@ function paintNova() {
         $("summary").textContent = message;
         $("service").className = connected ? "service online" : "service unknown";
     }
-    if (connected && last.demo_url) setVip(last.demo_url);
     if (!$("servers").hidden) paintServers();
 }
 
 function paintServers() {
     if (document.hidden || $("servers").hidden || novaState === "connecting") return;
     const last = samples.at(-1);
-    const links = JSON.stringify(window.currentVmLinks?.() || {});
-    if (paintedHistory === samples && paintedState === novaState && paintedLinks === links) return;
+    if (paintedHistory === samples && paintedState === novaState) return;
     const changed = paintedHistory !== samples;
     if (changed && samples.length) {
         // Only the visible inventory needs per-VM maps and formatted history.
@@ -165,7 +160,6 @@ function paintServers() {
     }
     paintedHistory = samples;
     paintedState = novaState;
-    paintedLinks = links;
     const stale = novaState === "stale";
     $("lastChecked").textContent = stale ? "Updates paused" : "Last attempt " + last.time;
     if (novaState !== "connected") {
