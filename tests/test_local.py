@@ -13,6 +13,11 @@ from backend import main
 
 class DashboardTest(unittest.IsolatedAsyncioTestCase):
     async def test_disconnect_and_recovery_without_fallback(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        directory = self.enterContext(TemporaryDirectory())
+        self.enterContext(patch.object(main, "Store", return_value=main.Store(Path(directory)/"test.sqlite3")))
+        self.enterContext(patch.object(main.onboarding, "_store", None))
         vm = {"id": "one", "status": "ACTIVE", "name": "lab"}
         available = {"servers": [vm]}
         outage = HTTPException(503, "Nova inventory unavailable")

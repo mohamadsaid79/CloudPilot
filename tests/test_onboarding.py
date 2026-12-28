@@ -161,3 +161,24 @@ class Enrollment(unittest.TestCase):
             self.cfg.return_value=False
             self.assertEqual(submit(),403)
             self.net.create_ip.assert_not_called()
+
+    def test_retry_read_without_creating_another_vm(self):
+        self.nova.get_server.side_effect=[TimeoutError(),self.target,self.target]
+        with patch.object(ob.time,"sleep"):
+            ob.run(self.job,self.body)
+        self.assertEqual(self.job["status"],"done",self.job)
+        self.net.create_ip.assert_called_once()
+        self.nova.create_server.assert_not_called()
+
+    def test_unknown_apply_is_not_replayed(self):
+        before=self.agent.side_effect
+        def uncertain(req):
+            if req["op"]=="apply":
+                raise HTTPException(503,"SSH agent unavailable")
+            return before(req)
+        self.agent.side_effect=uncertain
+        with patch.object(ob.time,"sleep") as pause:
+            ob.run(self.job,self.body)
+        pause.assert_not_called()
+        self.assertEqual(self.job["status"],"failed")
+        self.net.create_ip.assert_called_once()

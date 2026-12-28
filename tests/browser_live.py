@@ -53,6 +53,11 @@ class Lab(SimpleHTTPRequestHandler):
                            front=dict(ok=n*2, failed=0, total=n*2), pool=dict(status="UP"))
             payload = dict(state=Lab.state, current=current if Lab.state == "live" else None,
                            incidents=[], samples=samples, links={"web-01": "http://127.0.0.1:9001/"})
+            scope = "store" if "group=store" in self.path else "original"
+            payload.update(group=scope,groups=[dict(id="original",title="Site A"),dict(id="store",title="Site B")],
+                           names={"web-01":scope+" primary","web-02":scope+" secondary"},
+                           servers=[] if scope=="store" else ["one"],
+                           site="http://192.168.56.10:"+("9202" if scope=="store" else "9000")+"/")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
@@ -110,7 +115,14 @@ def check(page, url):
     with page.expect_download() as download:
         page.click("#json")
     assert json.loads(download.value.path().read_text())["nova"][0]["status"] == "SHUTOFF"
+    page.select_option("#scopeChoice","store")
+    page.wait_for_function("document.querySelector('#reportScope').textContent.includes('Site B')")
+    assert "store primary" in page.locator("#reportTraffic").inner_text()
+    assert "lab-web-01" not in page.locator("#reportVM").inner_text()
+    assert ":9202/" in page.locator("#demoLink").get_attribute("href")
     page.click("#nav-overview")
+    page.wait_for_selector("#series svg")
+    assert "store primary" in page.locator("#legend").inner_text()
     for width in (375, 1065, 1450):
         page.set_viewport_size({"width": width, "height": 700})
         page.wait_for_timeout(150)

@@ -19,7 +19,8 @@ from backend import instances
 from backend import pools, onboarding, console_password
 from backend import console
 from backend.guarded_controls import router as guarded_router
-from backend.traffic import Traffic
+from backend.traffic import Listeners
+from backend.history import Store
 
 INTERVAL = 5
 TIMEOUT = 8
@@ -69,6 +70,7 @@ async def monitor(state):
                 state.version += 1
                 state.frame = "retry: 1500\ndata: " + json.dumps(list(state.history)) + "\n\n"
                 state.changed.notify_all()
+            await asyncio.to_thread(state.store.save, "nova", list(state.history))
             await asyncio.sleep(max(0.5, INTERVAL - (monotonic() - started)))
     finally:
         if pending is not None:
@@ -79,14 +81,18 @@ async def monitor(state):
 @asynccontextmanager
 async def lifespan(app):
     state = app.state
-    state.history = deque(maxlen=60)
+    state.store = Store()
+    state.history = deque(state.store.load("nova", []), maxlen=60)
+    onboarding.restore(state.store)
     state.version = 0
     state.updated = 0
     state.changed = asyncio.Condition()
-    state.traffic = Traffic()
+    state.traffic = Listeners(state.store)
     tasks = [asyncio.create_task(monitor(state))]
-    if state.traffic.enabled:
-        tasks.append(asyncio.create_task(state.traffic.poll()))
+    primary = state.traffic.monitors["original"]
+    if primary.enabled or pools.enabled() or pools.KEY.is_file():
+        primary.enabled = True
+        tasks.extend([asyncio.create_task(primary.poll(state.store)), asyncio.create_task(state.traffic.poll())])
     try:
         yield
     finally:
@@ -143,8 +149,10 @@ async def live(request: Request):
 
 
 @app.get("/api/traffic")
-async def traffic(request: Request):
-    return JSONResponse(request.app.state.traffic.report(), headers={"Cache-Control": "no-store"})
+async def traffic(request: Request, group: str = "original"):
+    state = request.app.state
+    inventory = next((r["servers"] for r in reversed(state.history) if r["servers"] is not None), [])
+    return JSONResponse(state.traffic.report(group, inventory), headers={"Cache-Control": "no-store"})
 
 
 app.mount("/", StaticFiles(directory=Path(__file__).resolve().parents[1] / "frontend", html=True))
