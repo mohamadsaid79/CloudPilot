@@ -1,8 +1,5 @@
 """Local dashboard adapter for the dedicated HAProxy instance."""
-import base64
-import hashlib
 import json
-import re
 import subprocess
 import os
 from pathlib import Path
@@ -13,23 +10,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from backend import controls, dashboard_session as auth, guarded_controls as guard, instances
 
+from backend import ssh_trust
+from backend.ssh_trust import nova_proof as nova_proof
+
 router = APIRouter(prefix='/api/pools',dependencies=[Depends(auth.verify_admin)])
 KEY = Path.home()/'.ssh'/'cloudpilot-pools'
 HOST = '192.168.56.10'
-
-
-def nova_proof(log):
-    """Pin the ED25519 key printed by cloud-init only when its Nova fingerprint agrees."""
-    matches = re.findall(r'SHA256:([a-zA-Z0-9+/]{43})[^\r\n]*?\(ED25519\)', log)
-    if not matches:
-        return None
-    fingerprint = matches[-1]
-    for block in reversed(re.findall(r'BEGIN SSH HOST KEY KEYS-----(.*?)-----END SSH HOST KEY KEYS',log,re.S)):
-        for encoded in re.findall(r'(?<!\S)ssh-ed25519[ \t]+([A-Za-z0-9+/]{68})(?=\s|$)',block):
-            digest = hashlib.sha256(base64.b64decode(encoded, validate=True)).digest()
-            if base64.b64encode(digest).decode().rstrip("=") == fingerprint:
-                return {"sha256":fingerprint,"public":encoded}
-    return fingerprint
 
 
 def remote(data):
@@ -39,7 +25,7 @@ def remote(data):
     try:
         r = subprocess.run([ssh,'-F','none','-T','-o','StrictHostKeyChecking=yes','-o','BatchMode=yes',
             '-o','IdentitiesOnly=yes','-o','ConnectTimeout=5','-i',str(KEY),'mo@'+HOST,'pools'],
-            input=json.dumps(data).encode(),capture_output=True,timeout=(200+110*len(data['group']['members']) if data.get('deploy') else 190) if data['op']=='apply' else (115 if data['op']=='console_reset' else 10))
+            input=json.dumps(data).encode(),capture_output=True,timeout=(200+110*len(data['group']['members']) if data.get('deploy') else 190) if data['op']=='apply' else (115 if data['op'] in ('console_reset','console_check') else 10))
         payload = json.loads(r.stdout)
         if r.returncode or not isinstance(payload,dict):
             raise ValueError()
@@ -144,16 +130,10 @@ def execute(body, op, live):
                     if not member.drain and (vm.status!='ACTIVE' or getattr(vm,'task_state',None)):
                         raise HTTPException(409,'Active members must be ready in Nova.')
                 if op=='apply' and body.deploy:
-                    payload['fingerprints']={}
-                    for member in body.group.members:
-                        try:
-                            log=conn.compute.get_server_console_output(str(member.id),length=600).get('output','')
-                            proof=nova_proof(log)
-                            if proof:
-                                payload['fingerprints'][str(member.id)]=proof
-                        except Exception:
-                            # Older guests can still use an already trusted stack known_hosts entry.
-                            pass
+                    payload['fingerprints'] = {
+                        str(m.id): ssh_trust.required(conn,by_id[str(m.id)])
+                        for m in body.group.members if not m.drain
+                    }
         result = remote(payload)
         if op == "apply" and body.deploy and not body.delete:
             from backend import onboarding

@@ -133,19 +133,16 @@ def reset(server_id, data):
             value = digest(data)
         else:
             raise HTTPException(422, "Select default or custom.")
-        try:
-            output = conn.compute.get_server_console_output(vm.id, length=600)["output"]
-            keys = re.findall(r"SHA256:([a-zA-Z0-9+/]{43})[^\r\n]*\(ED25519\)", output)
-        except Exception:
-            keys = []
+        from backend import ssh_trust
+        fp = ssh_trust.digest(ssh_trust.required(conn,vm))
         if check:
             result = pools.remote({"op":"console_check", "id":vm.id, "ip":ips[0],
-                                   "fingerprint":keys[-1] if keys else None})
+                                   "fingerprint":fp})
             if result.get("checked") != vm.id:
                 raise HTTPException(502, "Guest check not confirmed. Verify the Ubuntu helper version.")
             return {"message":"Ready · VM identity, SSH, cloud-init and ubuntu account checked. No password changed."}
         result = pools.remote({"op":"console_reset", "id":vm.id, "ip":ips[0],
-                               "hash":value, "fingerprint":keys[-1] if keys else None})
+                               "hash":value, "fingerprint":fp})
         if result.get("reset") != vm.id:
             raise HTTPException(502, "No confirmation from the VM. Check the console before retrying.")
         return {"message":"Console password changed for ubuntu on " + vm.name + "."}

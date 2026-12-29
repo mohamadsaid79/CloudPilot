@@ -3,10 +3,10 @@ const COLORS = {blue: "#579bff", muted: "#94a3b8", grid: "#27364b"};
 const timeFormat = new Intl.DateTimeFormat("en-GB", {timeStyle: "medium"});
 const clock = value => timeFormat.format(new Date(value));
 const labels = {
-    unauthorized: "Credentials rejected",
-    unconfigured: "Credentials missing",
-    disconnected: "OpenStack disconnected",
-    stale: "Live stream interrupted"
+    unauthorized: "Invalid credentials",
+    unconfigured: "Setup incomplete",
+    disconnected: "Disconnected",
+    stale: "Connection lost"
 };
 let samples = [];
 let timer;
@@ -66,7 +66,7 @@ function card(vm, history) {
         strip.append(mark);
     }
     node.append(title, element("code", "vm-uuid", vm.id), details, strip,
-        element("p", "pass-count", active + "/" + known + " observations ACTIVE"));
+        element("p", "pass-count", active + "/" + known + " checks online"));
     window.addVMControls?.(node, vm);
     window.addDeleteControl?.(node, vm);
     return node;
@@ -83,18 +83,18 @@ function renderEvents(rows) {
         }
         if (!prev) continue;
         if (prev.state !== "connected") {
-            add("recovery", "OpenStack connection restored");
+            add("recovery", "Connection restored");
             continue;
         }
         for (const [id, vm] of row.byId) {
             const old = prev.byId.get(id);
-            if (!old) add("recovery", vm.name + " appeared in Nova");
+            if (!old) add("recovery", vm.name + " added");
             else if (vm.status !== old.status)
                 add(vm.status === "ACTIVE" ? "recovery" : "warning",
                     vm.name + " · " + old.status + " → " + vm.status);
         }
         for (const [id, vm] of prev.byId) {
-            if (!row.byId.has(id)) add("warning", vm.name + " left the inventory");
+            if (!row.byId.has(id)) add("warning", vm.name + " removed");
         }
     }
     const key = JSON.stringify(events);
@@ -108,7 +108,7 @@ function renderEvents(rows) {
         return line;
     });
     $("events").replaceChildren(...(nodes.length ? nodes : [
-        element("div", "empty-events", "No changes in the current sample window.")
+        element("div", "empty-events", "No recent changes.")
     ]));
 }
 
@@ -136,7 +136,7 @@ function paintNova() {
     if (document.hidden) return;
     const last = samples.at(-1);
     const connected = novaState === "connected";
-    const message = connected ? "OpenStack connected" : labels[novaState] || "Checking Nova";
+    const message = connected ? "Servers connected" : labels[novaState] || "Checking servers…";
     if ($("summary").textContent !== message) {
         $("summary").textContent = message;
         $("service").className = connected ? "service online" : "service unknown";
@@ -161,25 +161,25 @@ function paintServers() {
     paintedHistory = samples;
     paintedState = novaState;
     const stale = novaState === "stale";
-    $("lastChecked").textContent = stale ? "Updates paused" : "Last attempt " + last.time;
+    $("lastChecked").textContent = stale ? "Paused" : "Updated " + last.time;
     if (novaState !== "connected") {
         $("stream").className = "";
-        $("stream").textContent = stale ? "No live data" : "Retrying";
-        $("healthyCount").textContent = "VM states unknown";
+        $("stream").textContent = stale ? "Offline" : "Retrying";
+        $("healthyCount").textContent = "Status unknown";
         $("members").replaceChildren(element("div", "loading",
             novaState === "unauthorized" || novaState === "unconfigured"
-                ? "Check the application credential and restart the dashboard."
-                : "VM states unknown. Waiting for a fresh OpenStack response…"));
-        if (stale) $("caption").textContent = "Historical data only · Stream interrupted";
+                ? "Check your credentials and restart the dashboard."
+                : "Waiting for server status…"));
+        if (stale) $("caption").textContent = "Showing last saved data · Connection lost";
         return;
     }
     const total = last.servers.length;
     const active = last.servers.filter(vm => vm.status === "ACTIVE").length;
     $("stream").textContent = "Live";
     $("stream").className = "live";
-    $("healthyCount").textContent = active + " of " + total + " ACTIVE";
+    $("healthyCount").textContent = active + " of " + total + " online";
     $("members").replaceChildren(...(total ? last.servers.map(vm => card(vm, samples)) : [
-        element("div", "loading", "Connected · No instances in this OpenStack project.")
+        element("div", "loading", "Connected · No servers yet.")
     ]));
 }
 
@@ -257,7 +257,7 @@ function drawMainChart() {
         setupCanvas(canvas);
     const range = Number($("chartRange").value);
     const currentSamples = samples.slice(-range);
-    $("caption").textContent = currentSamples.length + " requests · Gaps indicate missing data";
+    $("caption").textContent = currentSamples.length + " checks · Gaps mean missing data";
     const padding = {
         top: 15,
         right: 15,

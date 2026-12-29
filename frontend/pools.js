@@ -27,7 +27,7 @@
     }
   }
   window.poolChoices=field=>{
-    const choice=field("Load balancer · automatic deployment","pool",[["","Standalone"]]);
+    const choice=field("Load balancer (optional)","pool",[["","None (standalone)"]]);
     choice.required=false;
     api().then(data=>choices(choice,data)).catch(()=>choice.add(new Option("Agent offline · standalone only","")));
     return choice;
@@ -88,7 +88,7 @@
     const info=$("joinInfo"), submit=$("joinSubmit"), fields=jf.querySelector("fieldset");
     fields.replaceChildren();
     submit.disabled=true;
-    info.textContent="Checking project and load balancers…";
+    info.textContent="Loading options…";
     join.showModal();
     try{
       const data=await api();
@@ -102,20 +102,20 @@
         for(const [value,title] of options)select.add(new Option(title,value));
         label.append(select);fields.append(label);return select;
       }
-      const pool=field("Destination","pool",[["","Assign Floating IP only"]]);
+      const pool=field("Add to","pool",[["","Floating IP only"]]);
       choices(pool,data);
       const sg=window.labSecurity(field);
       if(group)pool.value=group;
       function update(){
         sg.parentElement.hidden=!pool.value;
-        const reason=!data.live?"Enable live VM and pool controls.":pool.value && v.key!=="cloudpilot-key"?
-          "Deployment requires cloudpilot-key. This VM uses "+(v.key||"no key")+".":pool.selectedOptions[0]?.disabled?
-          "Requires Auto Deploy v1 and /health.":!pool.value&&v.ips.length?"Floating IP already assigned. Select a group to deploy.":"";
+        const reason=!data.live?"Enable live mode first.":pool.value && v.key!=="cloudpilot-key"?
+          "Needs cloudpilot-key. This server uses "+(v.key||"no key")+".":pool.selectedOptions[0]?.disabled?
+          "Needs Auto Deploy and /health.":!pool.value&&v.ips.length?"This server already has a floating IP. Pick a group to deploy.":"";
         submit.disabled=!!reason;
-        submit.textContent=pool.value?"Deploy & join":"Assign Floating IP";
+        submit.textContent=pool.value?"Deploy & add":"Assign IP";
         info.textContent=reason||(pool.value?
-          "Ubuntu only · "+(v.ips[0]||"Allocate a Floating IP")+" · add security group, copy static files, check health, then route traffic. VM and IP are kept on failure.":
-          "Attach a lab address. Existing firewall rules will apply. No traffic changes.");
+          "Ubuntu only · "+(v.ips[0]||"Assigns a floating IP")+", deploys site files, checks health, then sends traffic.":
+          "Attaches a floating IP without changing traffic.");
       }
       pool.onchange=update;update();
       jf.onsubmit=async event=>{
@@ -141,7 +141,7 @@
   function updateStats(){
     for(const card of $("poolList").children) {
       const g=card.group,s=stat(g);
-      card.querySelector(".pool-count").textContent=s? s.ok+" successful · "+s.failed+" failed":"No HTTP counters";
+      card.querySelector(".pool-count").textContent=s? s.ok+" OK · "+s.failed+" failed":"No stats";
       const counts=g.members.map(m=>stat(g,m));
       const total=counts.reduce((sum,r)=>sum+(r?r.ok+r.failed:0),0);
       card.querySelectorAll("tbody tr").forEach((tr,i)=>{
@@ -168,7 +168,7 @@
         tags.append(text("span",v));
       tags.append(text("span","","pool-count"));
       const scroll=element("div","pool-scroll"),table=element("table",""),head=table.createTHead().insertRow();
-      for(const h of ["Server","Target","Health","Weight","OK / Failed","Sessions","Share"]) head.append(text("th",h));
+      for(const h of ["Server","Address","Status","Weight","OK / Failed","Active","Share"]) head.append(text("th",h));
       const body=table.createTBody();
       for(const m of g.members){
         const row=body.insertRow();
@@ -179,12 +179,12 @@
       scroll.append(table);
       const actions=element("div","pool-buttons");
       {
-        actions.append(button("Edit members & settings",()=>open(g)));
-        actions.append(button("View traffic",()=>window.showTraffic(g.id)));
+        actions.append(button("Edit",()=>open(g)));
+        actions.append(button("Traffic",()=>window.showTraffic(g.id)));
       }
-      const copy=button("Copy to new port",()=>open(g,true));
+      const copy=button("Duplicate",()=>open(g,true));
       copy.disabled=!state.ports.length;actions.append(copy);
-      if(!original(g)) actions.append(button("Delete group",()=>open(g,false,null,true),"danger"));
+      if(!original(g)) actions.append(button("Delete",()=>open(g,false,null,true),"danger"));
       card.append(top,tags,scroll,actions);list.append(card);
     }
     updateStats();
@@ -207,14 +207,14 @@
   }
   async function load(note=""){
     if(reading || !active()) return;
-    reading=true;$("poolCompany").disabled=true;$("poolNew").disabled=true;msg.textContent="Reading Ubuntu configuration…";
+    reading=true;$("poolCompany").disabled=true;$("poolNew").disabled=true;msg.textContent="Loading groups…";
     try{
       state=await api();counters=[];
       const filter=$("poolCompany"),previous=filter.value;
       filter.replaceChildren(new Option("All companies",""));
       for(const c of new Set([state.original,...state.groups].map(g=>g.company))) filter.add(new Option(c,c));
       filter.value=Array.from(filter.options).some(o=>o.value===previous)?previous:"";
-      msg.textContent=[note,state.live?"Live changes enabled":"Preview only",state.warning || "New listeners use ports 9200–9299. "].filter(Boolean).join(" · ");
+      msg.textContent=[note,state.live?"Live changes enabled":"Preview mode",state.warning || "New groups use ports 9200–9299."].filter(Boolean).join(" · ");
       $("poolNew").disabled=!state.ports.length;
       draw();poll();
     }catch(e){state=null;$("poolList").replaceChildren();msg.textContent=e.message;}
@@ -252,8 +252,8 @@
   }
   function edit(){
     reviewed=null;$("poolReview").hidden=true;$("poolFields").hidden=deleting;
-    $("poolBack").hidden=true;$("poolSubmit").hidden=false;$("poolSubmit").textContent="Preview";
-    $("poolError").textContent=deleting?"This removes the listener and group. VMs are kept.":"";
+    $("poolBack").hidden=true;$("poolSubmit").hidden=false;$("poolSubmit").textContent="Review changes";
+    $("poolError").textContent=deleting?"This deletes the group only. Your servers are kept.":"";
   }
   function open(g,copy=false,selected=null,remove=false){
     deleting=remove;editing=copy?null:g;picks=[];form.reset();edit();

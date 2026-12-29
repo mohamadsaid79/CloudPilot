@@ -4,33 +4,33 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Sign in · CloudPilot</title>
-  <link rel="stylesheet" href="/style.css?v=4">
-  <script src="/login.js" defer></script>
+  <link rel="stylesheet" href="/style.css?v=13">
+  <script src="/login.js?v=13" defer></script>
 </head>
 <body class="cp-login">
   <form id="signin" method="post" action="/api/session/login">
     <div class="brand">
-        <svg viewBox="0 0 64 48" width="40" aria-hidden="true">
-          <path
-            d="M42 39H15C-1 39 0 17 15 17C18 2 39 1 45 15"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="3.5"
-            stroke-linecap="round"
-          />
-          <path d="M21 25L60 10L44 39L35 29Z" fill="#408aff" />
-          <path d="M35 29L60 10L30 26Z" fill="#9bcbff" />
-          <path d="M35 29L33 37L40 32Z" fill="#2563eb" />
-        </svg>
-        CloudPilot
-      </div>
+      <svg viewBox="0 0 64 48" width="40" aria-hidden="true">
+        <path
+          d="M42 39H15C-1 39 0 17 15 17C18 2 39 1 45 15"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="3.5"
+          stroke-linecap="round"
+        />
+        <path d="M21 25L60 10L44 39L35 29Z" fill="#408aff" />
+        <path d="M35 29L60 10L30 26Z" fill="#9bcbff" />
+        <path d="M35 29L33 37L40 32Z" fill="#2563eb" />
+      </svg>
+      CloudPilot
+    </div>
     <h1>Sign in</h1>
-    <p>Enter your admin token to manage this lab.</p>
-    <label for="secret">Admin token</label>
+    <p>Enter your access token to continue.</p>
+    <label for="secret">Access token</label>
     <input id="secret" type="password" autocomplete="off" required autofocus>
-    <button class="button primary" type="submit">Sign in to CloudPilot</button>
+    <button class="button primary" type="submit">Sign in</button>
     <p role="alert"></p>
-    <small>Local session · 8 hours</small>
+    <small>Session lasts 8 hours</small>
   </form>
 </body>
 </html>

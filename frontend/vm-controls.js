@@ -46,14 +46,14 @@
             const result = await fetch("/api/session/logout", {method:"POST", headers});
             if (result.ok || result.status === 401) return signIn();
         } catch {}
-        show("Sign out failed. Check the connection and try again.");
+        show("Couldn't sign out. Check your connection.");
     };
 
     async function run(vm, action) {
         if (busy || live === null || (cooldown.get(vm.id) || 0) > Date.now()) return;
         busy = true;
         refresh();
-        show(vm.name + " · Checking " + action + "…");
+        show(vm.name + " · Running " + action + "…");
         try {
             const url = "/api/openstack/servers/" + encodeURIComponent(vm.id) + "/" + action;
             const result = await fetch(url, {
@@ -68,7 +68,7 @@
                 setTimeout(refresh, 6100);
             }
         } catch {
-            show("No confirmation. Check the VM state before retrying.");
+            show("No response yet. Check the server status before retrying.");
         } finally {
             busy = false;
             refresh();
@@ -79,12 +79,62 @@
     const consoleBox = document.createElement("dialog");
     consoleBox.className = "instance-dialog vm-console";
     consoleBox.innerHTML = `<h2></h2><p class="muted"></p>
-      <footer><button type="button">Refresh boot log</button>
-      <button type="button" class="button primary">Open noVNC ↗</button>
+      <footer><button type="button">Refresh log</button>
+      <button type="button" class="button primary">Open console ↗</button>
       <button type="button">Close</button></footer><pre tabindex="0"></pre>`;
     document.body.append(consoleBox);
     const [readLog, openVnc, closeBox] = consoleBox.querySelectorAll("button");
     const output = consoleBox.querySelector("pre"), info = consoleBox.querySelector("p");
+    const trustBox=document.createElement("section");
+    trustBox.innerHTML=`<button type="button">SSH trust</button>
+      <p role="status" style="overflow-wrap:anywhere"></p>
+      <form hidden>
+        <label>ED25519 fingerprint from this VM’s trusted console
+          <input required maxlength="50" autocomplete="off" placeholder="SHA256:…" style="width:100%">
+        </label>
+        <p>Open the console and run <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code>.
+        Enter only the SHA256 value. Never use a network scan or a private key.</p>
+        <button type="submit">Verify and save</button>
+      </form>`;
+    consoleBox.insertBefore(trustBox,output);
+    const trustStatus=trustBox.querySelector("p"), trustForm=trustBox.querySelector("form");
+    const trustInput=trustForm.querySelector("input");
+    async function checkTrust(fingerprint) {
+        const vm=selected;
+        trustBox.querySelectorAll("button").forEach(b=>b.disabled=true);
+        trustStatus.textContent="Checking Nova, saved SSH identity and guest access…";
+        try {
+            const res=await fetch("/api/openstack/servers/"+encodeURIComponent(vm.id)+"/ssh-trust",{
+                method:"POST",cache:"no-store",redirect:"error",
+                headers:{...headers,"X-Control-Mode":"live","Content-Type":"application/json"},
+                body:JSON.stringify({fingerprint})
+            });
+            if(res.status===401) signIn();
+            const data=await res.json();
+            if(selected!==vm) return;
+            if(!res.ok) throw Error(typeof data.detail==="string"?data.detail:"Check the SHA256 fingerprint.");
+            trustForm.hidden=!data.pending;
+            trustStatus.textContent=data.pending?
+                "No saved fingerprint yet. Wait for cloud-init or verify this VM once below.":
+                (data.checked?"SSH and VM identity verified":"Saved in SQLite · SSH not tested")+" · "+data.fingerprint;
+            trustInput.value="";
+        } catch(e) {
+            if(selected===vm) trustStatus.textContent=e.message;
+        } finally {
+            if(selected===vm) trustBox.querySelectorAll("button").forEach(b=>b.disabled=false);
+        }
+    }
+    trustBox.querySelector("button").onclick=()=>checkTrust();
+    trustForm.onsubmit=e=>{
+        e.preventDefault();
+        const fingerprint=trustInput.value.trim();
+        if(!/^SHA256:[A-Za-z0-9+/]{43}$/.test(fingerprint)){
+            trustStatus.textContent="Enter SHA256: followed by exactly 43 characters.";
+            return;
+        }
+        if(confirm("Verified in the console of "+selected.name+" ("+selected.id+")?\n"+fingerprint))
+            checkTrust(fingerprint);
+    };
     let selected;
     closeBox.onclick = () => consoleBox.close();
     consoleBox.onclose = () => { selected = null; output.textContent = ""; };
@@ -100,10 +150,10 @@
     }
     readLog.onclick = async () => {
         const vm = selected;
-        output.textContent = "Reading Nova console…";
+        output.textContent = "Loading log…";
         try {
             const data = await consoleRequest(vm,false);
-            if(selected===vm) output.textContent = data.output.replace(/\x1b\[[0-9;]*[a-zA-Z]/g,"") || "No boot output yet.";
+            if(selected===vm) output.textContent = data.output.replace(/\x1b\[[0-9;]*[a-zA-Z]/g,"") || "No output yet.";
         } catch(e) { if(selected===vm) output.textContent=e.message; }
     };
     openVnc.onclick = async () => {
@@ -124,8 +174,13 @@
         button.type="button";button.textContent="Console";
         button.onclick=()=>{
             selected=vm;
+            trustStatus.textContent="";
+            trustForm.hidden=true;
+            trustInput.value="";
+            trustBox.querySelectorAll("button").forEach(b=>b.disabled=false);
+            trustBox.hidden=live===false;
             consoleBox.querySelector("h2").textContent=vm.name+" · Console";
-            info.textContent="Last 100 lines · Interactive console uses the guest login.";
+            info.textContent="Latest 100 lines of boot output.";
             openVnc.disabled=!["ACTIVE","REBOOT","HARD_REBOOT"].includes(vm.status);
             consoleBox.showModal();
             readLog.onclick();
@@ -151,7 +206,7 @@
         if(vm.status==="ACTIVE"){
             const reset=document.createElement("button");
             reset.type="button";
-            reset.textContent="Reset Console Password";
+            reset.textContent="Password";
             reset.onclick=()=>window.resetConsolePassword(vm);
             bar.append(reset);
         }

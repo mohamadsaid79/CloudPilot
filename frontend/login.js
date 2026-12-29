@@ -20,9 +20,9 @@
                 location.replace("/api/dashboard" + (location.hash || "#servers"));
                 return;
             }
-            info.textContent = (await result.json()).detail || "Sign-in failed.";
+            info.textContent = (await result.json()).detail || "Invalid token. Please try again.";
         } catch {
-            info.textContent = "Could not reach CloudPilot. Check the backend.";
+            info.textContent = "Can't connect right now. Please try again.";
         }
         button.disabled = false;
         token.focus();

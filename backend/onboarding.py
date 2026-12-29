@@ -260,6 +260,8 @@ def prepare(job, body):
                 "SSH host key unavailable", "SSH failed. Check cloudpilot-key",
                 "OpenStack temporarily unavailable", "SSH or HTTP verification failed",
                 "Local health check failed"))
+            if str(err.detail).startswith("SSH identity pending"):
+                retryable = str(key) in str(err.detail)
             if time.monotonic() >= deadline or not retryable:
                 raise
             report(job, safe=True, message=f"{err.detail} · retry in 15s · {int(deadline-time.monotonic())}s left")
