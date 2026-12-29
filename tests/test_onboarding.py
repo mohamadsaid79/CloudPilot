@@ -1,4 +1,7 @@
 import unittest
+import tempfile
+from pathlib import Path
+from backend.history import Store
 from types import SimpleNamespace as Obj
 from unittest.mock import patch
 from uuid import UUID
@@ -26,6 +29,11 @@ class Enrollment(unittest.TestCase):
         self.conn.session.get_project_id.return_value="demo"
         self.net=self.conn.network
         self.nova=self.conn.compute
+        store=Store(Path(self.enterContext(tempfile.TemporaryDirectory()))/"pins.db")
+        self.enterContext(patch("backend.ssh_trust.Store",return_value=store))
+        self.nova.get_server_console_output.return_value={"output":
+            "-----BEGIN SSH HOST KEY FINGERPRINTS-----\n256 SHA256:"+"A"*43+
+            " root@host (ED25519)\n-----END SSH HOST KEY FINGERPRINTS-----"}
         self.target=Obj(id=C,name="web3",addresses={},project_id="demo",status="ACTIVE",key_name=ob.KEY)
         self.nova.get_server.return_value=self.target
         self.members=[dict(id="web-01",ip="172.24.4.127",port=8001,weight=2,drain=False),
@@ -68,6 +76,22 @@ class Enrollment(unittest.TestCase):
         self.assertEqual([m["id"] for m in req["group"]["members"]],[A,B,C])
         self.assertEqual(req["group"]["members"][0]["weight"],2)
         self.assertTrue(req["deploy"])
+        self.assertEqual(req["fingerprints"],{k:"A"*43 for k in (A,B,C)})
+
+    def test_missing_source_key(self):
+        self.nova.get_server_console_output.return_value={"output":""}
+        ob.run(self.job,self.body)
+        self.assertIn("SSH identity pending",self.job["message"])
+        self.assertFalse(any(r["op"]=="apply" for r in self.ops))
+
+    def test_target_still_booting(self):
+        ready=self.nova.get_server_console_output.return_value
+        self.nova.get_server_console_output.side_effect=[ready,ready,{"output":""},ready,ready,ready]
+        with patch.object(ob.time,"sleep") as delay:
+            ob.run(self.job,self.body)
+        delay.assert_called_once_with(15)
+        self.assertEqual(self.job["status"],"done")
+        self.net.create_ip.assert_called_once()
 
     def test_create(self):
         self.inventory.pop()

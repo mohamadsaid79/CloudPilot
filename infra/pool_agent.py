@@ -415,7 +415,7 @@ def change(req):
     base = imported(original.decode())
     revision = digest(original+b'\0'+old)
     if req['op']=='read':
-        return dict(deploy_version=1,original=base,groups=groups,revision=revision,host=BIND,
+        return dict(identity_version=2,deploy_version=1,original=base,groups=groups,revision=revision,host=BIND,
                     ports=[p for p in PORTS if p!=base['port'] and all(g['port']!=p for g in groups) and free(p)])
     require(req['op'] in ('preview','apply') and req['revision']==revision,'Config changed. Refresh first.')
     item = req['group']
@@ -491,7 +491,14 @@ def console_hash(raw):
     return {'hash':output.decode('ascii')}
 
 
-RESET_CONSOLE = r"""
+if __name__ == '__main__':
+    import runpy
+    _site = runpy.run_path('/usr/local/lib/cloudpilot_site_deploy.py')
+    IDENTITY, IDENTITY_ERRORS = _site['IDENTITY'], _site['IDENTITY_ERRORS']
+else:
+    from infra.site_deploy import IDENTITY, IDENTITY_ERRORS
+
+RESET_CONSOLE = IDENTITY + r"""
 import json,os,subprocess,sys,uuid
 from pathlib import Path
 req=json.load(sys.stdin)
@@ -502,7 +509,7 @@ def fail(reason):
 
 def root(*args, payload=None):
     return subprocess.run(['sudo','-n',*args],input=payload,text=True,
-                          capture_output=True,timeout=12)
+                          capture_output=True,timeout=20)
 
 stage='system'
 try:
@@ -512,15 +519,18 @@ try:
     if root('/usr/bin/true').returncode:
         fail(stage)
     stage='identity'
-    # ConfigDrive supplies the Nova instance ID. Use DMI only if cloud-init has no ID.
-    identity=root('/usr/bin/cat','/var/lib/cloud/data/instance-id')
-    if identity.returncode or not identity.stdout.strip():
-        identity=root('/usr/bin/cat','/sys/class/dmi/id/product_uuid')
-    if identity.returncode or str(uuid.UUID(identity.stdout.strip()))!=req['id']:
-        fail(stage)
+    problem=guest_identity(req['id'],root)
+    if problem:
+        fail(problem)
     stage='boot'
     if root('/usr/bin/test','-f','/var/lib/cloud/instance/boot-finished').returncode:
-        fail(stage)
+        result=root('/usr/bin/cloud-init','status','--format=json')
+        if result.returncode:
+            fail(stage)
+        report=json.loads(result.stdout)
+        if (report.get('status')!='done' or report.get('errors') or report.get('recoverable_errors')
+                or report.get('extended_status','done')!='done'):
+            fail(stage)
     stage='account'
     current=root('/usr/bin/passwd','-S','ubuntu')
     if current.returncode or not current.stdout.startswith('ubuntu '):
@@ -551,8 +561,8 @@ except Exception:
 CONSOLE_ERRORS = {
     'system':'Guest is not a supported Ubuntu image.',
     'sudo':'The ubuntu user needs non-interactive sudo on this VM.',
-    'identity':'Nova VM ID differs from guest ID or is unreadable. Check Floating IP ownership.',
-    'boot':'Waiting for cloud-init boot-finished. Refresh the boot log.',
+    **IDENTITY_ERRORS,
+    'boot':'Cloud-init completion not confirmed. Check guest boot status.',
     'account':'Cannot verify the ubuntu account. Check the selected image.',
     'policy':'Cannot verify the effective sshd configuration. No password changed.',
     'ssh':'SSH password or keyboard-interactive access is enabled. Reset blocked.',
@@ -612,7 +622,9 @@ if __name__=='__main__':
                     atomic(CFG,render([]))
                 sys.exit(0)
             req = json.loads(sys.stdin.buffer.read(65537))
-            if req['op']=='console_hash':
+            if req['op']=='identity_version':
+                result={'identity_version':2}
+            elif req['op']=='console_hash':
                 result=console_hash(req['password'])
             elif req['op'] in ('console_reset','console_check'):
                 result=console_reset(req)

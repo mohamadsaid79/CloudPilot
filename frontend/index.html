@@ -4,19 +4,19 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>CloudPilot · Overview</title>
-    <link rel="stylesheet" href="/style.css?v=11" />
+    <link rel="stylesheet" href="/style.css?v=13" />
     <script>
       try {
         document.documentElement.dataset.theme =
           localStorage.getItem("cp-theme") === "light" ? "light" : "dark";
       } catch {}
     </script>
-    <script src="/vm-controls.js?v=11" defer></script>
-    <script src="/instances.js?v=11" defer></script>
-    <script src="/status.js?v=11" defer></script>
-    <script src="/traffic.js?v=11" defer></script>
-    <script src="/pools.js?v=11" defer></script>
-    <script src="/settings.js?v=12" defer></script>
+    <script src="/vm-controls.js?v=14" defer></script>
+    <script src="/instances.js?v=13" defer></script>
+    <script src="/status.js?v=13" defer></script>
+    <script src="/traffic.js?v=13" defer></script>
+    <script src="/pools.js?v=13" defer></script>
+    <script src="/settings.js?v=14" defer></script>
   </head>
   <body>
     <aside>
@@ -35,23 +35,23 @@
         </svg>
         CloudPilot
       </a>
-      <div class="navlabel">WORKSPACE</div>
-      <nav id="nav" aria-label="Workspace"></nav>
+      <div class="navlabel">MENU</div>
+      <nav id="nav" aria-label="Menu"></nav>
       <div class="asidefoot">
-        <div class="navlabel">CONNECTIONS</div>
-        <div id="service" title="OpenStack"><i></i><span id="summary">Checking Nova</span></div>
-        <div id="proxy"><i></i><span id="proxyLabel">Checking HAProxy</span></div>
-        <a href="/api/docs" target="_blank" rel="noopener">API documentation ↗</a>
+        <div class="navlabel">STATUS</div>
+        <div id="service" title="OpenStack"><i></i><span id="summary">Checking servers…</span></div>
+        <div id="proxy"><i></i><span id="proxyLabel">Checking traffic…</span></div>
+        <a href="/api/docs" target="_blank" rel="noopener">API docs ↗</a>
       </div>
     </aside>
     <main>
       <header>
-        <span class="crumb">Workspace <b>/</b> <strong id="crumb"></strong></span>
+        <span class="crumb">Dashboard <b>/</b> <strong id="crumb"></strong></span>
         <div class="actions">
           <button id="cpLogout" class="button" type="button">Sign out</button>
           <button id="theme" title="Switch theme"></button>
           <a id="demoLink" class="button primary" hidden target="_blank" rel="noopener noreferrer"
-            >Open website ↗</a
+            >Open site ↗</a
           >
         </div>
       </header>
@@ -63,78 +63,86 @@
           </div>
           <div class="fresh" id="fresh"></div>
         </div>
-        <label hidden id="scopeRow" class="pool-tools">Load balancer
+        <label hidden id="scopeRow" class="pool-tools">Group
           <select id="scopeChoice" style="max-width:100%"></select>
         </label>
         <div id="notice" hidden></div>
         <section id="settings" hidden>
+          <article id="tgAlerts">
+            <div class="pool-row"><h2>Telegram notifications</h2><a href="https://t.me/CloudPilotAlertsBot" rel="noopener noreferrer" target="_blank">@CloudPilotAlertsBot ↗</a></div>
+            <p class="muted" id="tgState">Checking bot settings…</p>
+            <div class="console-grid" id="tgTargets"></div>
+            <div id="tgPair" hidden></div>
+            <p role="status" id="tgResult"></p>
+            <details><summary>Recent alert deliveries</summary><div id="tgHistory"></div></details>
+          </article>
           <div class="console-grid">
             <article>
-              <div class="pool-row"><h2>Default console password</h2><strong id="defaultState">Checking…</strong></div>
-              <p class="muted">Applies to new Ubuntu servers in this project, including standalone VMs. Existing servers keep their own passwords.</p>
+              <div class="pool-row"><h2>Default password</h2><strong id="defaultState">Checking…</strong></div>
+              <p class="muted">Used for new Ubuntu servers in this project. Existing servers keep their current password.</p>
               <form id="defaultConsole" class="console-fields" autocomplete="off">
                 <div class="console-inputs"></div>
                 <div class="pool-buttons">
-                  <button class="button primary" disabled>Save default</button>
-                  <button type="button" id="disableConsole" hidden>Disable for new servers</button>
+                  <button class="button primary" disabled>Save password</button>
+                  <button type="button" id="disableConsole" hidden>Turn off</button>
                 </div>
                 <p role="status" class="muted"></p>
               </form>
             </article>
             <article>
-              <h2>Console access</h2>
-              <div class="console-item">Guest account <code>ubuntu</code></div>
+              <h2>How to sign in</h2>
+              <div class="console-item">Username <code>ubuntu</code></div>
               <div class="console-item">SSH <span>Key only</span></div>
-              <div class="console-item">Setup <span>First boot · cloud-init</span></div>
-              <p class="muted">Use a dedicated lab password. Sharing one password puts every VM using it at risk if it leaks. The password hash travels in the VM’s configuration data.</p>
-              <a href="#servers">Reset a password in Servers ↗</a>
+              <div class="console-item">Applied on <span>First boot</span></div>
+              <p class="muted">Use a password only for this lab. If it leaks, every server sharing it is at risk.</p>
+              <a href="#servers">Change a server's password →</a>
             </article>
           </div>
         </section>
         <dialog class="instance-dialog" id="passwordDialog" aria-labelledby="passwordTitle">
-          <h2 id="passwordTitle">Reset Console Password</h2>
+          <h2 id="passwordTitle">Change password</h2>
           <p id="passwordVM"></p>
           <form class="console-fields" autocomplete="off">
-            <label>New password
+            <label>Password type
               <select name="mode">
-                <option value="custom">Set a custom password</option>
-                <option value="default">Use project default</option>
+                <option value="custom">Custom password</option>
+                <option value="default">Use default</option>
               </select>
             </label>
             <div class="console-inputs"></div>
-            <p class="muted">Only this VM’s ubuntu console login changes. No restart or SSH key change.</p>
+            <p class="muted">Changes the ubuntu login for this server only. No restart needed.</p>
             <p role="status" class="muted"></p>
-            <footer><button type="button">Cancel</button><button type="button" id="consoleCheck" disabled>Check access</button><button type="submit" class="button primary" disabled>Reset password</button></footer>
+            <footer><button type="button">Cancel</button><button type="button" id="consoleCheck" disabled>Test access</button><button type="submit" class="button primary" disabled>Save password</button></footer>
           </form>
         </dialog>
         <section id="pools" hidden>
           <div class="pool-tools">
             <select id="poolCompany" aria-label="Company"></select>
             <button id="poolRefresh">Refresh</button>
-            <button id="poolNew" class="button primary" disabled>+ Load balancer</button>
+            <button id="poolNew" class="button primary" disabled>+ New group</button>
           </div>
           <p id="poolMessage" role="status"></p>
           <p hidden role="status" id="poolDeployment"></p><div id="poolList"></div>
           <dialog id="poolEditor" class="instance-dialog" aria-labelledby="poolTitle">
             <form id="poolForm">
-              <h2 id="poolTitle">Create load balancer</h2>
+              <h2 id="poolTitle">New load balancer</h2>
               <div id="poolFields">
                 <div class="pool-grid">
                   <label>Company<input required maxlength="64" name="company"></label>
-                  <label>Site or service<input required maxlength="64" name="site"></label>
-                  <label>Listener · 192.168.56.10<select required name="port"></select></label>
-                  <label>Algorithm<select name="algorithm"><option value="roundrobin">Round robin</option><option value="leastconn">Least connections</option><option value="source">Source IP</option></select></label>
-                  <label>Health check · GET → 200<input name="path" required maxlength="120"></label>
-                  <label>Port for new members<input name="defaultPort" type="number" min="1" max="65535" value="8001"></label>
+                  <label>Site name<input required maxlength="64" name="site"></label>
+                  <label>Port (192.168.56.10)<select required name="port"></select></label>
+                  <label>Traffic mode<select name="algorithm"><option value="roundrobin">Round robin</option><option value="leastconn">Least busy</option><option value="source">Same client IP</option></select></label>
+                  <label>Health check path<input name="path" required maxlength="120"></label>
+                  <label>Default server port<input name="defaultPort" type="number" min="1" max="65535" value="8001"></label>
                 </div>
-                <h3>OpenStack members</h3>
-                <label class="pool-check auto-deploy" id="deployRow"><input type="checkbox" id="autoDeploy" checked> Auto Deploy · Copy the static site to new Ubuntu members before routing</label>
-                <p class="muted">Use IP &amp; deploy for one VM with the saved group settings. Unsaved edits will be discarded. Auto Deploy requires Ubuntu, cloudpilot-key and /health. Apply Drain before removing a member.</p>
+                <h3>Servers</h3>
+                <label class="pool-check auto-deploy" id="deployRow"><input type="checkbox" id="autoDeploy" checked> Auto-deploy site files to new Ubuntu servers before sending traffic</label>
+                <p class="muted">Use Deploy for a single server. Unsaved edits will be discarded. Drain a server before removing it.</p>
                 <div id="poolMembers"></div>
               </div>
               <div id="poolReview" hidden></div>
               <p role="alert" id="poolError" class="instance-error"></p>
-              <footer><button type="button" id="poolCancel">Cancel</button><button type="button" id="poolBack" hidden>Edit</button><button class="button primary" id="poolSubmit">Preview</button></footer>
+              <footer><button type="button" id="poolCancel">Cancel</button><button type="button" id="poolBack" hidden>Edit</button><button class="button primary" id="poolSubmit">Review changes</button></footer>
             </form>
           </dialog>
         </section>
@@ -143,9 +151,9 @@
           <div class="split">
             <article>
               <div class="section-header">
-                <h2>Traffic over time</h2>
-                <select id="range" aria-label="Traffic chart window">
-                  <option value="60">Last minute</option>
+                <h2>Live traffic</h2>
+                <select id="range" aria-label="Time window">
+                  <option value="60">Last 1 min</option>
                   <option value="180">Last 3 min</option>
                   <option value="300" selected>Last 5 min</option>
                 </select>
@@ -154,21 +162,21 @@
               <div id="series" class="plot" translate="no"></div>
             </article>
             <article>
-              <h2>Traffic split</h2>
+              <h2>Share by server</h2>
               <div id="distribution"></div>
             </article>
           </div>
           <article>
             <div class="section-header">
-              <h2>Backend health</h2>
-              <a href="#traffic">View traffic →</a>
+              <h2>Server health</h2>
+              <a href="#traffic">Details →</a>
             </div>
             <div id="backends"></div>
           </article>
           <article>
             <div class="section-header">
-              <h2>Recent incidents</h2>
-              <a href="#incidents">View all →</a>
+              <h2>Recent outages</h2>
+              <a href="#incidents">See all →</a>
             </div>
             <div id="recent"></div>
           </article>
@@ -177,59 +185,57 @@
           <div id="trafficKpis" class="kpis"></div>
           <article>
             <div class="section-header">
-              <h2>HTTP responses</h2>
+              <h2>Requests</h2>
               <span class="muted">Last 5 minutes</span>
             </div>
             <div class="legend">
-              <span><i class="ok"></i>Successful</span><span><i class="bad"></i>Failed</span>
+              <span><i class="ok"></i>OK</span><span><i class="bad"></i>Failed</span>
             </div>
             <div class="plot" translate="no" id="httpChart"></div>
           </article>
           <article>
-            <h2>Server breakdown</h2>
+            <h2>By server</h2>
             <div id="breakdown"></div>
           </article>
           <article>
-            <h2>How to read the counters</h2>
+            <h2>About these numbers</h2>
             <p>
-              Totals count final HTTP 2xx–5xx responses at the public listener since HAProxy started or its
-              counters were reset. Each asset and manual /health request counts. Internal health checks and
-              direct server links bypass these counters.
+              Counts include all HTTP responses (2xx–5xx) passing through the load balancer since it started
+              or its counters were reset. Internal health checks are not counted.
             </p>
             <p>
-              The split uses responses attributed to each backend. An error returned by the proxy itself may
-              have no server. Gaps mean no measurement. A separate connection failure before an HTTP response
-              is not counted.
+              Errors returned directly by the proxy may not belong to a specific server. Gaps in the chart
+              mean no data was recorded during that time.
             </p>
           </article>
         </section>
         <section hidden id="servers">
           <div class="section-header">
-            <h2>Nova instances</h2>
+            <h2>Servers</h2>
             <div class="muted">
               <span id="stream">Connecting</span> · <span id="lastChecked">Waiting</span>
             </div>
           </div>
-          <p hidden role="status" id="serverDeployment"></p><details id="deploymentLog" hidden><summary>Deployment history</summary><div id="deploymentRows"></div></details>
-          <div class="instance-tools"><span id="instanceResult" role="status"></span><button type="button" class="button primary" disabled id="createInstance">+ Create server</button></div>
+          <p hidden role="status" id="serverDeployment"></p><details id="deploymentLog" hidden><summary>Deploy log</summary><div id="deploymentRows"></div></details>
+          <div class="instance-tools"><span id="instanceResult" role="status"></span><button type="button" class="button primary" disabled id="createInstance">+ New server</button></div>
           <div id="members" class="server-grid"></div>
           <article>
             <div class="section-header">
-              <h2>Nova inventory request time</h2>
-              <select id="chartRange" aria-label="Number of Nova checks">
-                <option value="15">Last 15 checks</option>
-                <option value="30" selected>Last 30 checks</option>
-                <option value="60">Last 60 checks</option>
+              <h2>Response time</h2>
+              <select id="chartRange" aria-label="Number of checks">
+                <option value="15">Last 15</option>
+                <option value="30" selected>Last 30</option>
+                <option value="60">Last 60</option>
               </select>
             </div>
             <div class="chart-container">
-              <canvas id="responseChart" aria-label="OpenStack request time in milliseconds"></canvas>
+              <canvas id="responseChart" aria-label="Server response time in milliseconds"></canvas>
             </div>
-            <p id="caption">Waiting for samples…</p>
+            <p id="caption">Waiting for data…</p>
           </article>
           <article>
             <div class="section-header">
-              <h2>Nova events</h2>
+              <h2>Recent activity</h2>
               <span class="muted" id="healthyCount"></span>
             </div>
             <div id="events"></div>
@@ -239,9 +245,9 @@
           <div class="kpis" id="recoveryKpis"></div>
           <article>
             <div class="section-header">
-              <h2>Recovery log</h2>
-              <select id="filter" aria-label="Filter incidents">
-                <option value="all">All incidents</option>
+              <h2>Outage log</h2>
+              <select id="filter" aria-label="Filter outages">
+                <option value="all">All</option>
                 <option value="down">Ongoing</option>
                 <option value="recovered">Recovered</option>
                 <option value="interrupted">Interrupted</option>
@@ -250,15 +256,13 @@
             <div id="incidentLog"></div>
           </article>
           <article>
-            <h2>What does recovery mean?</h2>
+            <h2>How outages are measured</h2>
             <p>
-              Server recovery runs from HAProxy marking a server DOWN until it marks it UP. Detection
-              thresholds are included in those transitions. “Pool” means no healthy backend remained. A single
-              server failure can leave the pool available.
+              Recovery time runs from when a server is marked down until it is back online. “Group” means
+              no healthy server was left. If one server drops, the site can still stay up.
             </p>
             <p>
-              Times use observed transitions, estimated to the second. Interruptions in monitoring are
-              excluded from averages. Very short events between samples may be missed.
+              Times are rounded to the nearest second. Monitoring gaps are excluded from averages.
             </p>
           </article>
         </section>
@@ -269,35 +273,34 @@
           </div>
           <article id="paper">
             <div class="section-header">
-              <h2>CloudPilot · Service report</h2>
+              <h2>CloudPilot · Report</h2>
               <span class="muted" id="reportDate"></span>
             </div>
             <p id="reportScope"></p>
             <div id="reportTotals"></div>
-            <h3>Traffic by server</h3>
+            <h3>By server</h3>
             <div id="reportTraffic"></div>
-            <h3>Availability &amp; recovery</h3>
+            <h3>Uptime &amp; outages</h3>
             <div id="reportStats"></div>
             <div id="reportLog"></div>
-            <h3>OpenStack inventory</h3>
+            <h3>Server list</h3>
             <div id="reportVM"></div>
             <p>
-              Success covers HTTP 2xx and 3xx. Failure covers 4xx and 5xx. Traffic shares only include
-              attributed responses. Recovery is the observed DOWN → UP interval. Pool outages are measured
-              separately. Interrupted observations have no confirmed recovery time.
+              OK covers HTTP 2xx and 3xx responses. Failed covers 4xx and 5xx. Recovery is the time between
+              going down and coming back online.
             </p>
           </article>
         </section>
-        <footer>CloudPilot <span>OpenStack Nova · HAProxy</span></footer>
+        <footer>CloudPilot <span>OpenStack · HAProxy</span></footer>
       </div>
     </main>
     <dialog class="instance-dialog" id="joinDialog" aria-labelledby="joinName">
       <form>
-        <h2 id="joinName">IP &amp; deploy</h2>
+        <h2 id="joinName">Assign IP &amp; deploy</h2>
         <fieldset></fieldset>
         <p role="status" class="muted" id="joinInfo"></p>
         <footer><button type="button" id="joinClose">Cancel</button>
-        <button class="button primary" id="joinSubmit" disabled>Deploy &amp; join</button></footer>
+        <button class="button primary" id="joinSubmit" disabled>Deploy &amp; add</button></footer>
       </form>
     </dialog>
   </body>

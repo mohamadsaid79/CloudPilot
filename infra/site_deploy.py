@@ -10,8 +10,49 @@ import time
 from pathlib import Path
 from http.client import HTTPConnection, HTTPException
 
+# Shared by the read-only SSH check, password changes, export and install.
+IDENTITY_ERRORS = {
+    "identity": "Neither guest UUID matches Nova. Check Floating IP ownership.",
+    "missing": "No usable UUID from cloud-init or DMI. Check guest metadata.",
+    "cloud_conflict": "DMI matches Nova but cloud-init reports another UUID. Stopped.",
+    "dmi_conflict": "Cloud-init matches Nova but DMI reports another UUID. Stopped.",
+    "id_timeout": "Timed out reading guest identity. Check sudo and hostname resolution.",
+}
+IDENTITY = r"""
+import subprocess
+from uuid import UUID
+
+def guest_identity(expected, read):
+    nova = UUID(expected)
+    def value(path):
+        try:
+            result = read('/usr/bin/cat',path)
+            if result.returncode:
+                return None
+            item = UUID(result.stdout.strip())
+            return item if item.int not in (0,2**128-1) else None
+        except ValueError:
+            return None
+    try:
+        cloud = value('/var/lib/cloud/data/instance-id')
+        dmi = value('/sys/class/dmi/id/product_uuid')
+    except (subprocess.TimeoutExpired, OSError):
+        return 'id_timeout'
+    if not cloud and not dmi:
+        return 'missing'
+    # Some SMBIOS implementations reverse the first three fields.
+    # Require independent confirmation from cloud-init for that representation.
+    if cloud == nova and dmi and UUID(bytes_le=dmi.bytes) == nova:
+        dmi = nova
+    if cloud and cloud != nova:
+        return 'cloud_conflict' if dmi == nova else 'identity'
+    if dmi and dmi != nova:
+        return 'dmi_conflict' if cloud == nova else 'identity'
+    return None
+"""
+
 # Executed as ubuntu on the guest. Filenames and bytes travel in JSON on stdin.
-COMMON = r'''
+COMMON = IDENTITY + r'''
 import base64, hashlib, json, os, re, sys, subprocess, tempfile, shutil
 from pathlib import Path
 from uuid import UUID
@@ -22,14 +63,11 @@ req = json.load(sys.stdin)
 def need(ok, msg):
     if not ok:
         raise SystemExit('CP: '+msg)
-def matches():
-    try:
-        return Path('/var/lib/cloud/data/instance-id').read_text().strip().lower()==req['id']
-    except OSError:
-        return False
-if not matches():
-    identity = subprocess.check_output(['sudo','-n','cat','/sys/class/dmi/id/product_uuid'],text=True).strip()
-    need(str(UUID(identity))==req['id'], 'Guest UUID mismatch.')
+def read_identity(*args):
+    return subprocess.run(['sudo','-n',*args],text=True,capture_output=True,timeout=20)
+problem = guest_identity(req['id'], read_identity)
+if problem:
+    raise SystemExit("CP_ID:"+problem)
 need(not site.is_symlink(), 'Unexpected website symlink.')
 def allowed(path):
     return (not path.is_absolute() and all(re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9._ @+-]{0,159}',s)
@@ -204,6 +242,12 @@ def guest(ip, script, data, fingerprint=None):
             result=subprocess.run(args,input=json.dumps(data).encode(),stdout=out,stderr=subprocess.PIPE,timeout=85)
             if result.returncode:
                 # Never relay arbitrary guest logs or shell commands to the browser.
+                if result.returncode==1:
+                    for line in result.stderr.splitlines():
+                        if line.startswith(b'CP_ID:'):
+                            reason = line[6:].decode('ascii',errors='replace')
+                            if reason in IDENTITY_ERRORS:
+                                raise GuestIdentityError(IDENTITY_ERRORS[reason])
                 if result.returncode==255:
                     raise ValueError('SSH failed. Check cloudpilot-key, guest host key and TCP 22.')
                 raise ValueError('Guest refused deployment. Check Ubuntu, existing files/service, port, sudo and VM identity.')
@@ -223,7 +267,12 @@ def fetch(m,path,limit):
         conn.close()
 
 
+class GuestIdentityError(ValueError):
+    pass
+
+
 def provision(sources, targets, fingerprints):
+    rejected = None
     for source in sources:
         try:
             bundle=guest(source['ip'],EXPORT,dict(id=source['id'],port=source['port']),fingerprints.get(source['id']))
@@ -233,9 +282,14 @@ def provision(sources, targets, fingerprints):
             if fetch(source,'/',8388609)!=index:
                 continue
             break
+        except GuestIdentityError as exc:
+            rejected = "Source "+source["ip"]+": "+str(exc)
+            continue
         except (ValueError,KeyError,TypeError,AttributeError,OSError,HTTPException,subprocess.SubprocessError):
             continue
     else:
+        if rejected:
+            raise ValueError(rejected)
         raise ValueError('No healthy source with SSH access and a matching static website in this group.')
     for target in targets:
         try:
@@ -250,6 +304,6 @@ def provision(sources, targets, fingerprints):
                 if not n:
                     time.sleep(1)
         except (ValueError,KeyError,OSError,HTTPException,subprocess.SubprocessError) as exc:
-            detail=str(exc)[:130] if type(exc) is ValueError else 'SSH or HTTP verification failed.'
+            detail=str(exc)[:130] if type(exc) in (ValueError,GuestIdentityError) else 'SSH or HTTP verification failed.'
             raise ValueError(target['ip']+' excluded. '+detail) from None
     return dict(source=source['ip'],files=len(bundle['files']),targets=[m['ip'] for m in targets])
