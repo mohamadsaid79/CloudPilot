@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from backend import nova
+from backend import nova, telegram_alerts, ssh_trust
 from backend import dashboard_session
 from backend import instances
 from backend import pools, onboarding, console_password
@@ -88,7 +88,9 @@ async def lifespan(app):
     state.updated = 0
     state.changed = asyncio.Condition()
     state.traffic = Listeners(state.store)
-    tasks = [asyncio.create_task(monitor(state))]
+    state.alerts = telegram_alerts.Alerts(state.store)
+    tasks = [asyncio.create_task(monitor(state)), asyncio.create_task(state.alerts.worker(state))]
+    tasks.append(asyncio.create_task(ssh_trust.monitor(state)))
     primary = state.traffic.monitors["original"]
     if primary.enabled or pools.enabled() or pools.KEY.is_file():
         primary.enabled = True
@@ -105,9 +107,11 @@ app = FastAPI(title="CloudPilot", lifespan=lifespan, docs_url="/api/docs",
               openapi_url="/api/openapi.json", redoc_url=None, swagger_ui_oauth2_redirect_url=None)
 app.add_middleware(dashboard_session.DashboardGate)
 app.include_router(dashboard_session.router)
+app.include_router(telegram_alerts.router)
 app.include_router(nova.router)
 # Only the guarded router is exposed.
 app.include_router(console.router)
+app.include_router(ssh_trust.router)
 app.include_router(guarded_router)
 app.include_router(instances.router)
 app.include_router(pools.router)

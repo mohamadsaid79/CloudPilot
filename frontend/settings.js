@@ -128,3 +128,90 @@
     window.addEventListener("pagehide",()=>{clear(defaults);clear(single);});
     refresh();
 })();
+
+;(() => {
+  const byId = id => document.getElementById(id);
+  const panel = byId("tgAlerts"), pair = byId("tgPair"), result = byId("tgResult");
+  let busy = false;
+  function node(tag, value, cls="") {
+    const el = document.createElement(tag);
+    el.textContent = value;
+    el.className = cls;
+    return el;
+  }
+  function button(title, callback, primary=false) {
+    const b = node("button",title,primary?"button primary":"button");
+    b.type="button";
+    b.onclick=callback;
+    return b;
+  }
+  function message(value, bad=false){
+    result.className=bad?"pool-bad":"muted";
+    result.textContent=value;
+  }
+  function render(s) {
+    byId("tgState").textContent=!s.configured?"Set TELEGRAM_BOT_TOKEN in .env, then refresh.":
+      !s.allowed?"Automatic alerts paused. Set TELEGRAM_ENABLED=true in .env. Manual tests still send.":
+      s.listeners ? s.listeners+" listener(s) detected · DOWN and recovery alerts while the dashboard backend runs. Server and group alerts use HAProxy statistics without sending requests to your sites." : "No listeners detected yet. Check Load Balancers and the SSH connection.";
+    const cards=byId("tgTargets");
+    cards.replaceChildren();
+    for(const kind of ["private","group"]){
+      const t=s.targets[kind], card=node("div",""), row=node("div","","pool-row");
+      row.append(node("strong",kind==="private"?"Personal chat":"Team group"));
+      const on=s.allowed && s.configured && t?.enabled;
+      row.append(node("span",on?"Enabled":"Off",on?"pool-good":"muted"));
+      const actions=node("div","","pool-buttons");
+      if(!t){
+        if(s.configured)actions.append(button("Connect",()=>request("pair",kind),true));
+      }else{
+        if(s.configured)actions.append(button("Send test",()=>request("test",kind),!t.tested));
+        if(t.enabled)actions.append(button("Turn off",()=>request("disable",kind)));
+        else if(t.tested && s.allowed && s.configured)actions.append(button("Enable alerts",()=>request("enable",kind),true));
+        actions.append(button("Disconnect",()=>{
+          if(confirm("Disconnect this Telegram chat?"))request("remove",kind);
+        }));
+      }
+      card.append(row,node("p",t?.name||"Not connected","muted"),actions);
+      cards.append(card);
+    }
+    const history=byId("tgHistory");
+    history.replaceChildren(...s.log.map(x=>node("p",[new Date(x.at).toLocaleString(),x.kind,x.result,x.message.replaceAll("\n"," · ")].join(" · "))));
+    if(!s.log.length)history.textContent="No automatic alerts yet.";
+  }
+  async function request(action,kind){
+    if(busy)return;
+    busy=true;
+    panel.querySelectorAll("button").forEach(b=>b.disabled=true);
+    message("Checking…");
+    try{
+      const r=await fetch("/api/settings/telegram",{method:action?"POST":"GET",cache:"no-store",redirect:"error",
+        headers:{"Content-Type":"application/json","X-CloudPilot":"dashboard"},
+        body:action?JSON.stringify({action,kind}):undefined});
+      if(r.status===401){location.replace("/login.html#settings");return;}
+      const s=await r.json();
+      if(!r.ok)throw Error(typeof s.detail==="string"?s.detail:"Check Telegram settings.");
+      render(s);
+      if(action){
+        pair.replaceChildren();
+        pair.hidden=!(s.command||s.candidate);
+        if(s.command){
+          const where=kind==="private"?"Open the bot and press Start.":"Add the bot to your team group.";
+          pair.append(node("p",where+" Send this command in that chat within 5 minutes, then press Find chat."),
+            node("code",s.command),node("p",""),button("Find chat",()=>request("find",kind),true));
+        }else if(s.candidate){
+          pair.append(node("p","Confirm destination: "+s.candidate),
+            button("Confirm chat",()=>request("link",kind),true));
+        }
+      }
+      message(s.error||({test:"Test sent. Check Telegram before enabling alerts.",enable:"Alerts enabled.",
+        link:"Chat connected. Send a test first.",disable:"Alerts paused.",remove:"Disconnected."}[action]||""),!!s.error);
+    }catch(e){message(e.message,true);}
+    finally{busy=false;panel.querySelectorAll("button").forEach(b=>b.disabled=false);}
+  }
+  function refresh(){
+    if(location.hash==="#settings")request();
+    else {pair.hidden=true;pair.replaceChildren();}
+  }
+  window.addEventListener("hashchange",refresh);
+  refresh();
+})();

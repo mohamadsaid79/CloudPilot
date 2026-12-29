@@ -11,12 +11,12 @@
           localStorage.getItem("cp-theme") === "light" ? "light" : "dark";
       } catch {}
     </script>
-    <script src="/vm-controls.js?v=13" defer></script>
+    <script src="/vm-controls.js?v=14" defer></script>
     <script src="/instances.js?v=13" defer></script>
     <script src="/status.js?v=13" defer></script>
     <script src="/traffic.js?v=13" defer></script>
     <script src="/pools.js?v=13" defer></script>
-    <script src="/settings.js?v=13" defer></script>
+    <script src="/settings.js?v=14" defer></script>
   </head>
   <body>
     <aside>
@@ -68,6 +68,14 @@
         </label>
         <div id="notice" hidden></div>
         <section id="settings" hidden>
+          <article id="tgAlerts">
+            <div class="pool-row"><h2>Telegram notifications</h2><a href="https://t.me/CloudPilotAlertsBot" rel="noopener noreferrer" target="_blank">@CloudPilotAlertsBot ↗</a></div>
+            <p class="muted" id="tgState">Checking bot settings…</p>
+            <div class="console-grid" id="tgTargets"></div>
+            <div id="tgPair" hidden></div>
+            <p role="status" id="tgResult"></p>
+            <details><summary>Recent alert deliveries</summary><div id="tgHistory"></div></details>
+          </article>
           <div class="console-grid">
             <article>
               <div class="pool-row"><h2>Default password</h2><strong id="defaultState">Checking…</strong></div>

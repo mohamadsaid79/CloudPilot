@@ -29,6 +29,7 @@ class ConsolePasswordTest(unittest.TestCase):
                         addresses={"private":[{"version":4,"OS-EXT-IPS:type":"floating","addr":"172.24.4.30"}]})
         self.conn.compute.get_server.return_value=self.server
         self.conn.compute.get_server_console_output.return_value={"output":""}
+        self.enterContext(patch("backend.ssh_trust.required",return_value="A"*43))
         self.remote=self.enterContext(patch.object(cp.pools,"remote",side_effect=lambda req:
             {"hash":HASH} if req["op"]=="console_hash" else {"reset":req["id"]}))
         self.c=TestClient(main.app,base_url=cp.auth.ORIGIN,client=("127.0.0.1",4400),
@@ -104,7 +105,7 @@ class ConsolePasswordTest(unittest.TestCase):
         self.remote.side_effect=lambda request:{"checked":request["id"]}
         result=self.c.post(self.url,json={"mode":"check"})
         self.assertEqual(result.status_code,200)
-        self.assertEqual(self.remote.call_args.args[0],dict(op="console_check",id=self.vm,ip="172.24.4.30",fingerprint=None))
+        self.assertEqual(self.remote.call_args.args[0],dict(op="console_check",id=self.vm,ip="172.24.4.30",fingerprint="A"*43))
         self.assertFalse(self.dir.exists())
 
     def test_check_error(self):

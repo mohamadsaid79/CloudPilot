@@ -85,6 +85,56 @@
     document.body.append(consoleBox);
     const [readLog, openVnc, closeBox] = consoleBox.querySelectorAll("button");
     const output = consoleBox.querySelector("pre"), info = consoleBox.querySelector("p");
+    const trustBox=document.createElement("section");
+    trustBox.innerHTML=`<button type="button">SSH trust</button>
+      <p role="status" style="overflow-wrap:anywhere"></p>
+      <form hidden>
+        <label>ED25519 fingerprint from this VM’s trusted console
+          <input required maxlength="50" autocomplete="off" placeholder="SHA256:…" style="width:100%">
+        </label>
+        <p>Open the console and run <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code>.
+        Enter only the SHA256 value. Never use a network scan or a private key.</p>
+        <button type="submit">Verify and save</button>
+      </form>`;
+    consoleBox.insertBefore(trustBox,output);
+    const trustStatus=trustBox.querySelector("p"), trustForm=trustBox.querySelector("form");
+    const trustInput=trustForm.querySelector("input");
+    async function checkTrust(fingerprint) {
+        const vm=selected;
+        trustBox.querySelectorAll("button").forEach(b=>b.disabled=true);
+        trustStatus.textContent="Checking Nova, saved SSH identity and guest access…";
+        try {
+            const res=await fetch("/api/openstack/servers/"+encodeURIComponent(vm.id)+"/ssh-trust",{
+                method:"POST",cache:"no-store",redirect:"error",
+                headers:{...headers,"X-Control-Mode":"live","Content-Type":"application/json"},
+                body:JSON.stringify({fingerprint})
+            });
+            if(res.status===401) signIn();
+            const data=await res.json();
+            if(selected!==vm) return;
+            if(!res.ok) throw Error(typeof data.detail==="string"?data.detail:"Check the SHA256 fingerprint.");
+            trustForm.hidden=!data.pending;
+            trustStatus.textContent=data.pending?
+                "No saved fingerprint yet. Wait for cloud-init or verify this VM once below.":
+                (data.checked?"SSH and VM identity verified":"Saved in SQLite · SSH not tested")+" · "+data.fingerprint;
+            trustInput.value="";
+        } catch(e) {
+            if(selected===vm) trustStatus.textContent=e.message;
+        } finally {
+            if(selected===vm) trustBox.querySelectorAll("button").forEach(b=>b.disabled=false);
+        }
+    }
+    trustBox.querySelector("button").onclick=()=>checkTrust();
+    trustForm.onsubmit=e=>{
+        e.preventDefault();
+        const fingerprint=trustInput.value.trim();
+        if(!/^SHA256:[A-Za-z0-9+/]{43}$/.test(fingerprint)){
+            trustStatus.textContent="Enter SHA256: followed by exactly 43 characters.";
+            return;
+        }
+        if(confirm("Verified in the console of "+selected.name+" ("+selected.id+")?\n"+fingerprint))
+            checkTrust(fingerprint);
+    };
     let selected;
     closeBox.onclick = () => consoleBox.close();
     consoleBox.onclose = () => { selected = null; output.textContent = ""; };
@@ -124,6 +174,11 @@
         button.type="button";button.textContent="Console";
         button.onclick=()=>{
             selected=vm;
+            trustStatus.textContent="";
+            trustForm.hidden=true;
+            trustInput.value="";
+            trustBox.querySelectorAll("button").forEach(b=>b.disabled=false);
+            trustBox.hidden=live===false;
             consoleBox.querySelector("h2").textContent=vm.name+" · Console";
             info.textContent="Latest 100 lines of boot output.";
             openVnc.disabled=!["ACTIVE","REBOOT","HARD_REBOOT"].includes(vm.status);

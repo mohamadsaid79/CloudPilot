@@ -1463,3 +1463,12 @@ dialog.vm-console {
     display: none;
   }
 }
+
+#tgAlerts {padding:24px; margin-bottom:18px}
+#tgAlerts p {line-height:1.6; margin:12px 0; overflow-wrap:anywhere}
+#tgAlerts .console-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr))}
+#tgTargets>div,#tgPair {padding:16px; border:1px solid var(--line,#64748b55); border-radius:10px}
+#tgPair {margin-top:14px}
+#tgPair code {overflow-wrap:anywhere; user-select:all}
+#tgAlerts summary {cursor:pointer; color:var(--muted); font-size:13px}
+#tgHistory {max-height:250px; overflow:auto; font-size:13px}

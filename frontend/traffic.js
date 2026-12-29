@@ -13,7 +13,7 @@ const pages = {
   ],
   pools: ["Load Balancers", "Groups, sites, and ports", "M12 2v6M4 15V9h16v6M1 15h6v6H1z M17 15h6v6h-6z"],
   incidents: ["Outages", "Downtime and recovery times", "M12 3 1.8 21h20.4z M12 9v5 M12 17v.1"],
-  settings: ["Settings", "Default server password", "M4 5h16M4 12h16M4 19h16M8 3v4M16 10v4M10 17v4"],
+  settings: ["Settings", "Telegram alerts and console access", "M4 5h16M4 12h16M4 19h16M8 3v4M16 10v4M10 17v4"],
   reports: ["Reports", "Export a summary snapshot", "M5 3h9l5 5v13H5z M14 3v6h5 M9 13h6 M9 17h4"],
 };
 const icons = {
