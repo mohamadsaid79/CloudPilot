@@ -5,7 +5,7 @@ import json
 import secrets
 import tempfile
 
-host = 'mo@192.168.56.10'
+host = 'moshelmy@192.168.122.132'
 folder = Path(__file__).resolve().parent
 key = Path.home()/'.ssh'/'cloudpilot-pools'
 key.parent.mkdir(mode=0o700,exist_ok=True)

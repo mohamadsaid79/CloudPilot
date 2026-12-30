@@ -1,33 +1,20 @@
-@echo off
-setlocal DisableDelayedExpansion
-rem Run from the project root. Keep credentials in the ignored .env file.
-chcp 65001 >nul
-set "PYTHONUTF8=1"
-title CloudPilot - Dashboard + Telegram Alerts
-echo ==================================================
-echo   CloudPilot Dashboard + CloudPilot Alerts
-echo   https://t.me/CloudPilotAlertsBot
-echo   Telegram webhook via ngrok on port 8787 only
-echo   One Ubuntu password login - Nova addresses at startup
-echo   Press Ctrl+C to stop
-echo ==================================================
-cd /d "%~dp0" || goto missing
-if not exist ".venv\Scripts\python.exe" goto missing
-if not exist "backend\run_nova.py" goto missing
-if not exist ".env" goto missing
-if not exist "backend\telegram_alerts.py" (
-    echo Install CloudPilot-Telegram-Alerts first.
-    pause
-    exit /b 1
-)
-".venv\Scripts\python.exe" -u -c "import sys,pathlib;exec(pathlib.Path(sys.argv[1]).read_text(encoding='ascii').split('# BEGIN PYTHON' + '\n',1)[1])" "%~f0" --lab
-if errorlevel 1 goto fail
-exit /b
-:missing
-echo Check the project folder, backend\run_nova.py and .env and .venv\Scripts\python.exe.
-:fail
-pause
-exit /b 1
+#!/usr/bin/env bash
+# CloudPilot Linux launcher. Keep this file in the project root.
+set -eu
+umask 077
+cd -- "$(dirname -- "$0")"
+if [[ ! -f backend/run_nova.py || ! -f backend/telegram_alerts.py || ! -f .env ]]; then
+    echo 'Place this script in the CloudPilot root with backend/ and .env.' >&2
+    exit 1
+fi
+if [[ ! -x .venv/bin/python ]]; then
+    echo 'Run python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt' >&2
+    exit 1
+fi
+export PYTHONUTF8=1
+exec .venv/bin/python -u -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); exec(compile(p.read_text(encoding="utf-8").split("# BEGIN PYTHON"+"\n",1)[1].rsplit("\nEND_CLOUDPILOT",1)[0],str(p),"exec"))' "$0" --lab "$@"
+exit 1
+: <<'END_CLOUDPILOT'
 # BEGIN PYTHON
 import os
 import socket
@@ -39,7 +26,30 @@ from backend import run_nova
 
 BASE = "http://127.0.0.1:8080"
 URL = BASE + "/#servers"
-HOST = "192.168.56.10"
+from urllib.parse import urlsplit
+import sys, re, webbrowser
+from dotenv import dotenv_values
+cfg = dotenv_values(".env", encoding="utf-8-sig", interpolate=False)
+auth_url = cfg.get("OS_AUTH_URL") or ""
+HOST = urlsplit(auth_url).hostname
+USER = cfg.get("CLOUDPILOT_SSH_USER") or "moshelmy"
+if not HOST or urlsplit(auth_url).scheme not in ("http", "https") or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]*", HOST):
+    sys.exit("Check OS_AUTH_URL in .env (Linux lab: http://192.168.122.132/identity/v3).")
+if HOST == "192.168.56.10":
+    sys.exit("Found the old VirtualBox address. Check virsh domifaddr openstack-lab and update OS_AUTH_URL in .env.")
+if not re.fullmatch(r"[a-z_][a-z0-9_-]*", USER):
+    sys.exit("Check CLOUDPILOT_SSH_USER in .env.")
+for key in ("OS_AUTH_URL", "OS_APPLICATION_CREDENTIAL_ID", "OS_APPLICATION_CREDENTIAL_SECRET", "DEMO_URL"):
+    os.environ[key] = cfg.get(key) or ""
+print(f"CloudPilot Linux | SSH {USER}@{HOST} | Ctrl+C to stop")
+def browse():
+    if "--no-browser" not in sys.argv and (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")):
+        try:
+            if webbrowser.open(URL):
+                return
+        except Exception:
+            pass
+    print("Open", URL)
 client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 def occupied(port):
@@ -141,12 +151,14 @@ class CloudPilotBot(tg.Alerts):
 
     async def webhook(self):
         token, enabled = tg.credentials()
+        if not enabled:
+            self.mode="poll"
+            print("[Telegram] Disabled in .env. No webhook started.")
+            return
         if not token:
             print("[Telegram] Set TELEGRAM_BOT_TOKEN in .env and restart.")
             self.mode="poll"
             return
-        if not enabled:
-            print("[Telegram] Automatic alerts disabled. Set TELEGRAM_ENABLED=true to enable.")
         proc = server = task = sock = url = None
         try:
             me = await self.call(token,"getMe")
@@ -158,11 +170,13 @@ class CloudPilotBot(tg.Alerts):
             if current and current!=old:
                 print("[Telegram] Another webhook exists. Left unchanged.")
                 return
-            exe = shutil.which("ngrok.exe",path=os.environ.get("PATH",""))
-            if not exe and os.path.isfile(r"C:\ngrok\ngrok.exe"):
-                exe = r"C:\ngrok\ngrok.exe"
-            if not exe or occupied(4040):
-                print("[ngrok] Install ngrok.exe on PATH and close any existing agent using 4040.")
+            exe = shutil.which("ngrok")
+            if not exe:
+                self.mode = "poll"
+                print("[Telegram] ngrok missing. Using standard pairing without a new webhook.")
+                return
+            if occupied(4040):
+                print("[ngrok] Close any existing agent using 4040.")
                 return
             secret = secrets.token_urlsafe(32)
             sock = socket.socket()
@@ -311,7 +325,7 @@ def ssh_args(ssh, mapping):
             "-o", "ConnectTimeout=12", "-L", "127.0.0.1:9101:127.0.0.1:9101"]
     for port, uid, ip in mapping:
         args.extend(["-L", f"127.0.0.1:{port}:{ip}:8001"])
-    return args + ["mo@" + HOST]
+    return args + [USER + "@" + HOST]
 
 def cleanup_ssh():
     global active_ssh
@@ -371,7 +385,7 @@ def open_dashboard():
         if stop.is_set():
             return
         if dashboard():
-            os.startfile(URL)
+            browse()
             return
         stop.wait(1)
     print("Dashboard not ready. Check the backend messages above.")
@@ -381,11 +395,20 @@ def launch():
     if occupied(8080):
         if dashboard():
             print("Dashboard already running. Close it first to restart Telegram.")
-            os.startfile(URL)
+            browse()
             return
         raise SystemExit("Port 8080 is busy. Stop the previous backend and try again.")
     if occupied(9101):
         raise SystemExit("Port 9101 is busy. Close the old SSH tunnel first.")
+    if "--start-lab" in sys.argv:
+        if not shutil.which("virsh"):
+            sys.exit("virsh not found. Start openstack-lab manually.")
+        cmd = ["virsh", "-c", "qemu:///system"]
+        state = subprocess.check_output(cmd+["domstate","openstack-lab"], text=True, env=dict(os.environ,LC_ALL="C")).strip()
+        if state=="shut off":
+            subprocess.run(cmd+["start","openstack-lab"], check=True)
+        elif state!="running":
+            sys.exit("Check openstack-lab state: "+state)
     print("CloudPilot | Waiting for Ubuntu SSH on " + HOST)
     until = time.monotonic() + 120
     while True:
@@ -394,11 +417,11 @@ def launch():
                 break
         except OSError:
             if time.monotonic() >= until:
-                raise SystemExit("Ubuntu SSH is unavailable. Start ubnto in VirtualBox and retry.")
+                raise SystemExit("Ubuntu SSH is unavailable. Check virsh domifaddr openstack-lab and OS_AUTH_URL.")
             time.sleep(2)
-    ssh = os.path.join(os.environ["SystemRoot"], "System32", "OpenSSH", "ssh.exe")
-    if not os.path.isfile(ssh):
-        raise SystemExit("Windows OpenSSH Client is missing.")
+    ssh = shutil.which("ssh")
+    if not ssh:
+        raise SystemExit("Install openssh-client first.")
     nova.describe = collect
     nova.read_inventory = inventory
     print("Dashboard: " + URL + "   |   Ctrl+C to stop")
@@ -417,7 +440,17 @@ def launch():
         changed.set()
         cleanup_ssh()
 
+if "--check" in sys.argv:
+    import importlib.util
+    if not importlib.util.find_spec("openstack"):
+        sys.exit("Missing openstacksdk. Run .venv/bin/python -m pip install -r requirements.txt")
+    print("Local imports OK. SSH:", shutil.which("ssh"), "| ngrok:", shutil.which("ngrok"))
+    print("Missing settings:", [k for k in ("OS_APPLICATION_CREDENTIAL_ID","OS_APPLICATION_CREDENTIAL_SECRET","CLOUDPILOT_ADMIN_TOKEN") if not cfg.get(k)])
+    sys.exit(0)
 try:
     launch()
 except KeyboardInterrupt:
     pass
+
+END_CLOUDPILOT
+

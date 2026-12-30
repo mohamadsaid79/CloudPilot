@@ -91,6 +91,8 @@ async def lifespan(app):
     state.alerts = telegram_alerts.Alerts(state.store)
     tasks = [asyncio.create_task(monitor(state)), asyncio.create_task(state.alerts.worker(state))]
     tasks.append(asyncio.create_task(ssh_trust.monitor(state)))
+    from backend import self_healing
+    tasks.append(asyncio.create_task(self_healing.worker(state)))
     primary = state.traffic.monitors["original"]
     if primary.enabled or pools.enabled() or pools.KEY.is_file():
         primary.enabled = True
