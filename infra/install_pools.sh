@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-test "${SUDO_USER:-}" = mo
+test "${SUDO_USER:-}" = moshelmy
 test -r /etc/haproxy/cloudpilot.cfg
 test -x /usr/sbin/haproxy
 ssh-keygen -lf cloudpilot-pools.pub >/dev/null
@@ -40,12 +40,12 @@ systemctl daemon-reload
 systemctl enable --now cloudpilot-pools
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
-echo 'mo ALL=(root) NOPASSWD: /usr/bin/python3 -I /usr/local/sbin/cloudpilot-pools' >"$tmp"
+echo 'moshelmy ALL=(root) NOPASSWD: /usr/bin/python3 -I /usr/local/sbin/cloudpilot-pools' >"$tmp"
 visudo -cf "$tmp"
 install -m 0440 "$tmp" /etc/sudoers.d/cloudpilot-pools
-# Write as mo to avoid following user-controlled paths as root.
+# Write as moshelmy to avoid following user-controlled paths as root.
 line="restrict,command=\"/usr/bin/sudo -n /usr/bin/python3 -I /usr/local/sbin/cloudpilot-pools\" ssh-ed25519 $pub cloudpilot-pools"
-sudo -u mo -H /bin/bash -ec '
+sudo -u moshelmy -H /bin/bash -ec '
 umask 077
 mkdir -p ~/.ssh
 touch ~/.ssh/authorized_keys

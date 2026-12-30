@@ -136,6 +136,8 @@ def manage(request: Request, server_id: UUID, action: Literal["start", "stop", "
                 _pending = {**(_pending or {}), **reservation}
             operations = {"start": controls.start_server, "stop": controls.stop_server,
                           "reboot": controls.reboot_server}
+            from backend import self_healing
+            self_healing.manual(key, action)
             operations[action](conn, key)
             return JSONResponse({"mode": "live", "message": "Accepted. Monitor Nova and HAProxy."},
                                 status_code=202)
