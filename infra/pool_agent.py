@@ -20,7 +20,7 @@ ORIGINAL = Path('/etc/haproxy/cloudpilot.cfg')
 SOCK = '/run/cloudpilot-pools/stats.sock'
 UNIT = 'cloudpilot-pools.service'
 HAP = '/usr/sbin/haproxy'
-BIND = '192.168.56.10'
+BIND = '192.168.122.132'
 NETWORK = ipaddress.ip_network('172.24.4.0/24')
 PORTS = range(9200, 9300)
 
@@ -197,7 +197,7 @@ def original_rows():
 
 def original_candidate(old, base, item):
     require(base['host'] == BIND and base['port'] == item['port'] == 9000,
-            'The original listener must remain 192.168.56.10:9000.')
+            'The original listener must remain 192.168.122.132:9000.')
     check_group(item)
     previous = {m['ip']:m for m in base['members']}
     wanted = {m['ip']:m for m in item['members']}
