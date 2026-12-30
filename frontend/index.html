@@ -14,7 +14,7 @@
     <script src="/vm-controls.js?v=14" defer></script>
     <script src="/instances.js?v=13" defer></script>
     <script src="/status.js?v=13" defer></script>
-    <script src="/traffic.js?v=13" defer></script>
+    <script src="/traffic.js?v=14" defer></script>
     <script src="/pools.js?v=13" defer></script>
     <script src="/settings.js?v=14" defer></script>
   </head>
@@ -277,7 +277,9 @@
               <span class="muted" id="reportDate"></span>
             </div>
             <p id="reportScope"></p>
+            <h3>HTTP responses by time window</h3>
             <div id="reportTotals"></div>
+            <p>Recent counts use complete sampling intervals ending at the last update. Observed time excludes gaps and counter resets. A dash means there is no rate to calculate.</p>
             <h3>By server</h3>
             <div id="reportTraffic"></div>
             <h3>Uptime &amp; outages</h3>
