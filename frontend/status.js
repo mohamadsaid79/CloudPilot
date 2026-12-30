@@ -142,6 +142,7 @@ function paintNova() {
         $("service").className = connected ? "service online" : "service unknown";
     }
     if (!$("servers").hidden) paintServers();
+    if (!$("diagnostics").hidden) paintDiagnostics();
 }
 
 function paintServers() {

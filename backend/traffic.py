@@ -260,21 +260,25 @@ class Listeners:
         result = self.monitors[gid].report()
         result["groups"] = [dict(id=k, title=f"{g['company']} / {g['name']} · {g['port']}")
                             for k, g in self.groups.items()]
-        result.update(group=gid, names={}, servers=[])
+        result.update(group=gid, names={}, servers=[], member_ids={})
         group = self.groups.get(gid)
         if group:
             result["site"] = f"http://{group['host']}:{group['port']}/"
             for member in group["members"]:
                 key = member["id"]
                 identity = member.get("uuid") if gid == "original" else key
-                vm = next((v for v in inventory if (v["id"] == identity if identity else
-                                                    member["ip"] in v["ipv4"])), None)
+                matches = [v for v in inventory if (
+                    v["id"] == identity if identity else member["ip"] in v["ipv4"]
+                )]
+                # Overlapping networks can reuse an address. Never guess the VM.
+                vm = matches[0] if len(matches) == 1 else None
                 labels = self.monitors[gid].labels
                 if vm:
                     labels[key] = vm["name"]
                 result["names"][key] = labels.get(key) or member["ip"]
                 if vm:
                     result["servers"].append(vm["id"])
+                    result["member_ids"][key] = vm["id"]
             for event in result["incidents"]:
                 label = self.monitors[gid].labels.get(event["name"])
                 if label:
