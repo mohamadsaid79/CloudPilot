@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>CloudPilot · Overview</title>
-    <link rel="stylesheet" href="/style.css?v=13" />
+    <link rel="stylesheet" href="/style.css?v=15" />
     <script>
       try {
         document.documentElement.dataset.theme =
@@ -13,8 +13,9 @@
     </script>
     <script src="/vm-controls.js?v=14" defer></script>
     <script src="/instances.js?v=13" defer></script>
-    <script src="/status.js?v=13" defer></script>
-    <script src="/traffic.js?v=14" defer></script>
+    <script src="/status.js?v=15" defer></script>
+    <script src="/diagnostics.js?v=1" defer></script>
+    <script src="/traffic.js?v=15" defer></script>
     <script src="/pools.js?v=13" defer></script>
     <script src="/settings.js?v=14" defer></script>
   </head>
@@ -239,6 +240,24 @@
               <span class="muted" id="healthyCount"></span>
             </div>
             <div id="events"></div>
+          </article>
+        </section>
+        <section hidden id="diagnostics">
+          <article class="diagnosis">
+            <div class="section-header">
+              <h2>Infrastructure diagnostics</h2>
+              <span id="diagnosticState" role="status"></span>
+            </div>
+            <p id="diagnosticSummary"></p>
+            <div id="diagnosticSources"></div>
+          </article>
+          <article>
+            <div class="section-header">
+              <h2>Member checks</h2>
+              <a href="#incidents">View outages →</a>
+            </div>
+            <div id="diagnosticMembers"></div>
+            <p class="muted">Read-only checks use Nova inventory and HAProxy health for the selected group. They do not restart services or test the public website.</p>
           </article>
         </section>
         <section hidden id="incidents">

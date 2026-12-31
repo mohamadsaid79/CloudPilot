@@ -418,6 +418,30 @@ section:not([hidden]) {
   grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
 }
 
+/* Diagnostics */
+#diagnosticSources {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 12px;
+}
+#diagnosticSources > div {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+}
+#diagnosticSources p, #diagnostics .muted {
+  margin: 10px 0 0;
+  color: var(--muted);
+}
+#diagnosticSummary { margin: 0 0 16px; }
+#diagnosticMembers td { white-space: normal; overflow-wrap: anywhere; }
+#diagnosticMembers td:last-child { min-width: 0; }
+@media (min-width: 821px) {
+  #diagnosticMembers td:last-child { width: 48%; text-align: left; }
+  #diagnosticMembers th:last-child { text-align: left; }
+}
+
 /* Cards */
 article,
 .loading {
