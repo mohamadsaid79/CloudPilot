@@ -260,6 +260,19 @@
     $("poolTitle").textContent=remove?"Delete "+g.company+" / "+g.name:editing?"Edit load balancer":"Create load balancer";
     f.company.value=g?.company||$("poolCompany").value;
     f.site.value=(g?.name||"")+(copy?" copy":"");
+    $("siteTemplateRow").hidden=!!editing||remove;
+    f.template.replaceChildren(new Option("Already deployed / manual",""));
+    if(state.template_version===1){
+      for(const t of state.templates||[])f.template.add(new Option(t.name+" — "+t.description,t.id));
+    }
+    f.template.disabled=!!editing||remove||f.template.options.length===1;
+    f.template.title=f.template.disabled&&!editing?"Update the Ubuntu agent to install the website catalog.":"All selected VMs receive the same template.";
+    f.template.onchange=()=>{
+      if(!f.site.value.trim()&&f.template.value){
+        f.site.value=(state.templates||[]).find(t=>t.id===f.template.value)?.name||"";
+      }
+      if(f.template.value)f.path.value="/health";
+    };
     f.port.replaceChildren();
     $("deployRow").hidden=!editing||remove;
     $("autoDeploy").checked=!!editing&&!remove;
@@ -301,21 +314,36 @@
         const group=deleting?editing:{id:editing?.id||crypto.randomUUID(),company:f.company.value.trim(),name:f.site.value.trim(),
           port:+f.port.value,algorithm:f.algorithm.value,path:f.path.value,members:picks.map(p=>p()).filter(Boolean)};
         if(!group.members.length)throw Error("Select a VM with a floating IP first.");
-        const deploy=!!editing&&!deleting&&$("autoDeploy").checked&&
+        const template=!editing&&!deleting?f.template.value||null:null;
+        if(template){
+          const occupied=new Set([state.original,...state.groups].flatMap(g=>g.members.flatMap(m=>[m.id,m.uuid,m.ip])));
+          if(group.path!=="/health")throw Error("Website templates require /health.");
+          if(group.members.some(m=>occupied.has(m.id)||occupied.has(m.ip)||m.drain||m.port<1024||
+            vm(m.id)?.status!=="ACTIVE"||vm(m.id)?.key!=="cloudpilot-key")){
+            throw Error("Choose fresh ACTIVE Ubuntu VMs with cloudpilot-key, a Floating IP, and an unprivileged port. Existing pool members are protected.");
+          }
+        }
+        const deploy=!!template||!!editing&&!deleting&&$("autoDeploy").checked&&
           group.members.some(m=>!editing.members.some(old=>old.ip===m.ip));
         const body={revision:state.revision,group,delete:deleting,deploy};
+        if(template)body.template=template;
         const preview=await api("/preview",body);
         if(deploy&&!preview.deploy?.length) throw Error("Update backend and Ubuntu agent first.");
+        if(template&&preview.template?.id!==template)throw Error("Ubuntu agent did not verify the selected template.");
         reviewed={...body,plan:preview.plan};
         $("poolFields").hidden=true;$("poolReview").hidden=false;
         $("poolReview").textContent="BEFORE\n"+describe(preview.before)+"\n\nAFTER\n"+describe(preview.after);
-        if(deploy) $("poolReview").textContent+="\n\nAUTO DEPLOY → "+preview.deploy.join(", ")+
+        if(template){
+          $("poolReview").textContent+="\n\nWEBSITE TEMPLATE: "+preview.template.name+
+            " · "+preview.template.checksum.slice(0,12)+"\nDeploy the same static site to "+preview.deploy.join(", ")+
+            ". Existing sites are protected. Verify files and HTTP before enabling routing.";
+        }else if(deploy) $("poolReview").textContent+="\n\nAUTO DEPLOY → "+preview.deploy.join(", ")+
           "\nCopy public static files from an UP member, start cloudpilot-web, verify files and HTTP, then enable routing.";
         $("poolSubmit").textContent=deploy?"Deploy & apply":deleting?"Delete listener":group.id==="original"?"Apply to :9000":"Apply & reload";
         $("poolSubmit").hidden=!state.live;$("poolBack").hidden=deleting;
         $("poolError").textContent=state.live?(group.id==="original"?"Live :9000 · HAProxy may restart briefly. Requests may fail and counters reset.":"Only managed listeners reload. Their counters may reset."):"Preview only · CLOUDPILOT_POOLS_LIVE=1 required.";
       }else{
-        if(reviewed.deploy) $("poolError").textContent="Copying and verifying the site before routing… Keep this window open.";
+        if(reviewed.deploy) $("poolError").textContent="Deploying and verifying the site before routing… Keep this window open.";
         const result=await api("/apply",reviewed);
         watch();dlg.close();$("poolCompany").value="";await load((result.deployed?
           "Deployed "+result.deployed.files+" files from "+result.deployed.source+" to "+result.deployed.targets.join(", ")+" · ":"")+"Saved · "+result.backup);

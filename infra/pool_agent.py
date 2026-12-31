@@ -325,10 +325,42 @@ def replace_original(data):
     os.replace(f.name,ORIGINAL)
 
 
-def deployment(req, current, after, occupied):
+def site_helpers():
+    if __name__ == '__main__':
+        return _site
+    from infra import site_deploy
+    return vars(site_deploy)
+
+
+def template_bundle(req, current, occupied, catalog):
+    slug = req.get('template')
+    if slug is None:
+        return None
+    require(isinstance(slug, str) and slug in catalog, 'Unknown site template. Refresh the catalog.')
+    require(req.get('deploy') is True and not req['delete'] and not current
+            and req['group']['id'] != 'original', 'Choose a template only for a new managed listener.')
+    group = req['group']
+    require(group['path'] == '/health', 'Site templates require /health.')
+    require(all(not m['drain'] and m['port'] >= 1024 and m['ip'] not in occupied and m['id'] not in occupied
+                for m in group['members']), 'Select fresh ACTIVE Ubuntu VMs outside all existing pools.')
+    require(len({m['ip'] for m in group['members']}) == len(group['members']),
+            'Choose distinct VM addresses.')
+    return catalog[slug]
+
+
+def deployment(req, current, after, occupied, template=None):
     """Derive sources and targets from the locked config, never from browser instructions."""
     if not req.get('deploy'):
         return None
+    if template is not None:
+        targets = [dict(id=m['id'], ip=m['ip'], port=m['port'], label=m['id'])
+                   for m in req['group']['members']]
+        if req['op'] == 'preview':
+            return [m['ip'] for m in targets]
+        fingerprints = req.get('fingerprints', {})
+        require(isinstance(fingerprints, dict) and all(fingerprints.get(m['id']) for m in targets),
+                'Verified Nova SSH identities are required for template deployment.')
+        return site_helpers()['install_bundle'](template, targets, fingerprints, 'template:' + req['template'])
     require(current and not req['delete'], 'Auto Deploy requires an existing group.')
     item=req['group']
     require(item['path']==current['path']=='/health', 'Static deployment requires /health.')
@@ -365,8 +397,10 @@ def deployment(req, current, after, occupied):
     return provision(available,targets,req.get('fingerprints',{}))
 
 
-def plan_id(req, revision, new):
+def plan_id(req, revision, new, template=None):
     mode=b'deploy-v1' if req.get('deploy') else b'config'
+    if template is not None:
+        mode = b'template-v1:' + req['template'].encode() + b':' + template['checksum'].encode()
     return digest(revision.encode()+mode+new)
 
 
@@ -415,12 +449,15 @@ def change(req):
     base = imported(original.decode())
     revision = digest(original+b'\0'+old)
     if req['op']=='read':
-        return dict(identity_version=2,deploy_version=1,original=base,groups=groups,revision=revision,host=BIND,
+        catalog = site_helpers()['load_catalog']()
+        return dict(identity_version=2,deploy_version=1,template_version=1,
+                    templates=site_helpers()['catalog_options'](catalog),original=base,groups=groups,revision=revision,host=BIND,
                     ports=[p for p in PORTS if p!=base['port'] and all(g['port']!=p for g in groups) and free(p)])
     require(req['op'] in ('preview','apply') and req['revision']==revision,'Config changed. Refresh first.')
     item = req['group']
     occupied={v for g in [base,*groups] for m in g['members'] for v in (m['ip'],m.get('uuid',m['id']))}
     if item['id']=='original':
+        require(req.get('template') is None, 'The original site is protected.')
         return change_original(req,original,base,revision,old,occupied)
     current = next((g for g in groups if g['id']==item['id']),None)
     remaining = [g for g in groups if g!=current]
@@ -444,6 +481,7 @@ def change(req):
             require(m['drain'],'Apply Drain before removing or changing an endpoint.')
             require(any(r['pxname']==key(current) and r['svname']==m['id'] and r['scur']=='0'
                         for r in stats()),'Wait for connections to finish.')
+    template = template_bundle(req,current,occupied,site_helpers()['load_catalog']()) if req.get('template') is not None else None
     new = render(remaining)
     require(len(new.splitlines()[0])<60000,'Managed configuration limit reached.')
     require(new!=old,'No changes.')
@@ -452,12 +490,15 @@ def change(req):
         f.flush()
         require(subprocess.run([HAP,'-c','-f',f.name],capture_output=True,timeout=5).returncode==0,
                 'HAProxy rejected the candidate.')
-    plan = plan_id(req,revision,new)
+    plan = plan_id(req,revision,new,template)
     if req['op']=='preview':
-        return dict(plan=plan,before=current,after=None if req['delete'] else item,
-                    deploy=deployment(req,current,item,occupied))
+        result = dict(plan=plan,before=current,after=None if req['delete'] else item,
+                      deploy=deployment(req,current,item,occupied,template))
+        if template is not None:
+            result['template'] = dict(id=req['template'],name=template['name'],checksum=template['checksum'])
+        return result
     require(plan==req['plan'] and CFG.read_bytes()==old and ORIGINAL.read_bytes()==original,'Preview expired.')
-    report=deployment(req,current,item,occupied)
+    report=deployment(req,current,item,occupied,template)
     require(CFG.read_bytes()==old and ORIGINAL.read_bytes()==original,'Config changed. Refresh before applying.')
     backup = 'backup-'+str(time.time_ns())+'.cfg'
     atomic(ROOT/backup,old)

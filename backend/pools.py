@@ -93,6 +93,7 @@ class Change(Body):
     revision: str = Field(pattern=r'^[0-9a-f]{64}$')
     delete: bool = False
     deploy: bool = False
+    template: str | None = Field(default=None,pattern=r'^[a-z0-9][a-z0-9-]{0,47}$')
     plan: str | None = Field(default=None,pattern=r'^[0-9a-f]{64}$')
 
 
@@ -113,12 +114,19 @@ def execute(body, op, live):
         raise HTTPException(403,'Preview only. Check live settings and review your plan.')
     if body.deploy and body.delete:
         raise HTTPException(409,'Deletion cannot deploy a website.')
+    if body.template is not None and (not body.deploy or body.delete or body.group.id == "original"):
+        raise HTTPException(409, 'Site templates require deployment to a new managed listener.')
     payload=dict(op=op,**body.model_dump(mode='json'))
+    if body.template is None:
+        payload.pop('template', None)  # Keep compatibility with the older agent.
     with instances.mutation():
         if body.deploy:
-            version=remote({'op':'read'}).get('deploy_version')
-            if version!=1:
+            capabilities=remote({'op':'read'})
+            if capabilities.get('deploy_version')!=1:
                 raise HTTPException(409,'Update Ubuntu using infra/install_pools.py before deploying.')
+            if body.template is not None and (capabilities.get('template_version') != 1 or
+                    body.template not in {t['id'] for t in capabilities.get('templates', [])}):
+                raise HTTPException(409,'Upgrade the Ubuntu agent or refresh the site catalog.')
         if not body.delete:
             with instances.controller() as conn:
                 project = guard.project_id(conn)
@@ -127,6 +135,8 @@ def execute(body, op, live):
                     vm = by_id.get(str(member.id))
                     if not vm or member.ip not in floating(vm):
                         raise HTTPException(409,'Floating IP does not belong to this project VM. Refresh.')
+                    if body.template is not None and getattr(vm, 'key_name', None) != 'cloudpilot-key':
+                        raise HTTPException(409, 'Templates require Ubuntu VMs with cloudpilot-key.')
                     if not member.drain and (vm.status!='ACTIVE' or getattr(vm,'task_state',None)):
                         raise HTTPException(409,'Active members must be ready in Nova.')
                 if op=='apply' and body.deploy:
