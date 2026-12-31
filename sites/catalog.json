@@ -1,0 +1,5 @@
+{
+  "cloud-studio": {"name": "Cloud Studio", "description": "Technology and hosting landing page"},
+  "coffee-house": {"name": "Coffee House", "description": "Coffee shop menu and opening hours"},
+  "creative-portfolio": {"name": "Creative Portfolio", "description": "Designer portfolio and selected work"}
+}

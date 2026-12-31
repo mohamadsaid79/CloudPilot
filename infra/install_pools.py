@@ -4,6 +4,7 @@ import subprocess as sp
 import json
 import secrets
 import tempfile
+from site_deploy import build_catalog
 
 host = 'moshelmy@192.168.122.132'
 folder = Path(__file__).resolve().parent
@@ -18,6 +19,9 @@ with tempfile.TemporaryDirectory() as temp:
         dest = Path(temp)/file
         dest.write_bytes((folder/file).read_bytes().replace(b'\r\n',b'\n'))
         files.append(str(dest))
+    catalog = Path(temp) / "site_catalog.json"
+    catalog.write_text(json.dumps(build_catalog(folder.parent / "sites")), encoding="utf-8")
+    files.append(str(catalog))
     # Send only the public key.
     sp.run(['ssh',host,'mkdir -m 700 '+remote],check=True)
     sp.run(['scp',*files,str(key)+'.pub',host+':'+remote+'/'],check=True)
@@ -28,8 +32,8 @@ info=json.loads(test.stdout)
 if 'error' in info:
     raise SystemExit(info['error'])
 original=info['original']
-if info.get('deploy_version')!=1:
+if info.get('deploy_version')!=1 or info.get('template_version')!=1 or not info.get('templates'):
     raise SystemExit('Ubuntu agent upgrade failed.')
-print('Auto Deploy agent v1 ready.')
+print('Auto Deploy agent v1 ready; templates:', ', '.join(t['name'] for t in info['templates']))
 print('SSH verified. Original port',original['port'],'with',len(original['members']),'members.')
 print('Open http://127.0.0.1:8080/#pools after restarting the Windows dashboard.')

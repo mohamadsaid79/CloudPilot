@@ -16,7 +16,7 @@
     <script src="/status.js?v=15" defer></script>
     <script src="/diagnostics.js?v=1" defer></script>
     <script src="/traffic.js?v=15" defer></script>
-    <script src="/pools.js?v=13" defer></script>
+    <script src="/pools.js?v=14" defer></script>
     <script src="/settings.js?v=14" defer></script>
   </head>
   <body>
@@ -131,6 +131,7 @@
                 <div class="pool-grid">
                   <label>Company<input required maxlength="64" name="company"></label>
                   <label>Site name<input required maxlength="64" name="site"></label>
+                  <label id="siteTemplateRow" hidden>Website template<select name="template"><option value="">Already deployed / manual</option></select></label>
                   <label>Port (192.168.56.10)<select required name="port"></select></label>
                   <label>Traffic mode<select name="algorithm"><option value="roundrobin">Round robin</option><option value="leastconn">Least busy</option><option value="source">Same client IP</option></select></label>
                   <label>Health check path<input name="path" required maxlength="120"></label>

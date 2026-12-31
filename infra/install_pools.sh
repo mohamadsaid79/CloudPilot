@@ -9,6 +9,7 @@ pub=$(awk 'NR==1 && $1=="ssh-ed25519" {print $2}' cloudpilot-pools.pub)
 dir=/etc/cloudpilot-pools
 install -d -m 0750 -o root -g haproxy "$dir"
 install -o root -g root -m 0644 site_deploy.py /usr/local/lib/cloudpilot_site_deploy.py
+install -o root -g root -m 0644 site_catalog.json /usr/local/lib/cloudpilot_site_catalog.json
 install -o root -g root -m 0755 pool_agent.py /usr/local/sbin/cloudpilot-pools
 /usr/bin/python3 -I /usr/local/sbin/cloudpilot-pools --init
 /usr/sbin/haproxy -c -f "$dir/pools.cfg"

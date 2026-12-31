@@ -7,7 +7,7 @@ import shlex
 import subprocess
 import tempfile
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from http.client import HTTPConnection, HTTPException
 
 # Shared by the read-only SSH check, password changes, export and install.
@@ -186,6 +186,93 @@ print(json.dumps(dict(checksum=req['checksum'])))
 '''
 
 
+# Only root-installed catalog files may be selected by the restricted agent.
+CATALOG_FILE = Path('/usr/local/lib/cloudpilot_site_catalog.json')
+ASSET_EXTENSIONS = set('.html .htm .css .js .mjs .svg .jpg .jpeg .png .webp .gif .ico .woff .woff2 .ttf .avif .webmanifest'.split())
+SLUG = re.compile(r'[a-z0-9][a-z0-9-]{0,47}')
+
+
+def asset_name(name):
+    path = PurePosixPath(name)
+    return (not path.is_absolute() and str(path) == name and
+            all(re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9._ @+-]{0,159}', part) for part in path.parts)
+            and path.suffix.lower() in ASSET_EXTENSIONS)
+
+
+def bundle_checksum(files):
+    return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
+
+
+def validate_catalog(data):
+    if not isinstance(data, dict) or not 1 <= len(data) <= 32:
+        raise ValueError('Catalog must contain 1–32 templates.')
+    for slug, template in data.items():
+        if (not SLUG.fullmatch(slug) or not isinstance(template, dict)
+                or set(template) != {'name', 'description', 'files', 'checksum'}):
+            raise ValueError('Invalid template catalog entry.')
+        for key, limit in (('name', 64), ('description', 160)):
+            value = template[key]
+            if not isinstance(value, str) or not value.strip() or not value.isprintable() or len(value) > limit:
+                raise ValueError('Invalid template metadata.')
+        files = template['files']
+        if not isinstance(files, dict) or 'index.html' not in files or len(files) > 512:
+            raise ValueError('Template needs index.html and at most 512 assets.')
+        size = 0
+        for name, encoded in files.items():
+            if not asset_name(name) or not isinstance(encoded, str):
+                raise ValueError('Unsafe template asset name.')
+            size += len(base64.b64decode(encoded, validate=True))
+            if size > 8388608:
+                raise ValueError('Template exceeds 8 MiB.')
+        if template['checksum'] != bundle_checksum(files):
+            raise ValueError('Template checksum mismatch.')
+    return data
+
+
+def build_catalog(root):
+    """Package version-controlled static files; never fetch browser-supplied URLs."""
+    root = Path(root)
+    manifest = json.loads((root / 'catalog.json').read_text(encoding='utf-8'))
+    if not isinstance(manifest, dict) or not 1 <= len(manifest) <= 32:
+        raise ValueError('Invalid template manifest.')
+    catalog = {}
+    for slug, meta in manifest.items():
+        if not SLUG.fullmatch(slug) or not isinstance(meta, dict) or set(meta) != {'name', 'description'}:
+            raise ValueError('Invalid template manifest entry.')
+        folder = root / slug
+        if folder.is_symlink() or not folder.is_dir():
+            raise ValueError('Missing or linked template folder.')
+        files, size = {}, 0
+        for path in sorted(folder.rglob('*')):
+            if path.is_symlink():
+                raise ValueError('Template symlinks are unsupported.')
+            if path.is_dir():
+                continue
+            name = path.relative_to(folder).as_posix()
+            if not path.is_file() or not asset_name(name):
+                raise ValueError('Only public static template assets are supported.')
+            size += path.stat().st_size
+            if size > 8388608 or len(files) >= 512:
+                raise ValueError('Template exceeds 8 MiB or 512 assets.')
+            files[name] = base64.b64encode(path.read_bytes()).decode()
+        catalog[slug] = dict(**meta, files=files, checksum=bundle_checksum(files))
+    return validate_catalog(catalog)
+
+
+def load_catalog(path=CATALOG_FILE):
+    path = Path(path)
+    if not path.exists() and not path.is_symlink():
+        return {}
+    if path.is_symlink() or not path.is_file():
+        raise ValueError('Invalid installed template catalog.')
+    return validate_catalog(json.loads(path.read_text(encoding='utf-8')))
+
+
+def catalog_options(catalog):
+    return [dict(id=slug, name=value['name'], description=value['description'],
+                 checksum=value['checksum']) for slug, value in catalog.items()]
+
+
 def verified_key(ip, proof, prefix):
     # Nova supplies either the fingerprint alone or the public key plus fingerprint.
     fingerprint = proof.get('sha256') if isinstance(proof, dict) else proof
@@ -291,6 +378,11 @@ def provision(sources, targets, fingerprints):
         if rejected:
             raise ValueError(rejected)
         raise ValueError('No healthy source with SSH access and a matching static website in this group.')
+    return install_bundle(bundle, targets, fingerprints, source['ip'])
+
+
+def install_bundle(bundle, targets, fingerprints, source):
+    index = base64.b64decode(bundle['files']['index.html'], validate=True)
     for target in targets:
         try:
             reply=guest(target['ip'],INSTALL,dict(**target,files=bundle['files'],checksum=bundle['checksum']),
@@ -306,4 +398,4 @@ def provision(sources, targets, fingerprints):
         except (ValueError,KeyError,OSError,HTTPException,subprocess.SubprocessError) as exc:
             detail=str(exc)[:130] if type(exc) in (ValueError,GuestIdentityError) else 'SSH or HTTP verification failed.'
             raise ValueError(target['ip']+' excluded. '+detail) from None
-    return dict(source=source['ip'],files=len(bundle['files']),targets=[m['ip'] for m in targets])
+    return dict(source=source,files=len(bundle['files']),targets=[m['ip'] for m in targets])
