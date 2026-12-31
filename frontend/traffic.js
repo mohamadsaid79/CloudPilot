@@ -320,6 +320,34 @@ function recovery(id) {
 function inventory() {
   return novaState === "connected" ? samples.at(-1).servers.filter(vm=>!feed?.servers||feed.servers.includes(vm.id)) : null;
 }
+// A delta belongs to (previous.at, sample.at]. Never prorate a boundary
+// interval or treat missing measurements as successful requests.
+function responseWindows(source) {
+  const end = Date.parse(source?.current?.at);
+  if (source?.state !== "live" || !Number.isFinite(end)) return [];
+  const samples = source.samples || [];
+  return [60, 300].map(seconds => {
+    const start = end - seconds * 1000;
+    let ok = 0, failed = 0, observedMs = 0;
+    for (let i = 1; i < samples.length; i++) {
+      const from = Date.parse(samples[i - 1].at);
+      const to = Date.parse(samples[i].at);
+      const d = samples[i].delta;
+      if (!(from >= start && to <= end && to > from) || !d) continue;
+      if (![d.ok, d.failed].every(n => Number.isSafeInteger(n) && n >= 0)) continue;
+      observedMs += to - from;
+      ok += d.ok;
+      failed += d.failed;
+    }
+    return {
+      seconds, start: new Date(start).toISOString(), end: new Date(end).toISOString(),
+      observed_s: observedMs / 1000,
+      ok: observedMs ? ok : null, failed: observedMs ? failed : null,
+      total: observedMs ? ok + failed : null,
+    };
+  });
+}
+
 function report() {
   const vms = inventory();
   $("reportDate").textContent = stamp(Date.now());
@@ -332,11 +360,14 @@ function report() {
     (feed?.resets ?? "—") +
     ". Keeps the latest 100 outages per group.";
   const f = feed?.current?.front;
-  table(
-    "reportTotals",
-    ["Requests", "OK", "Failed", "Success rate"],
-    f ? [[fmt(f.total), fmt(f.ok), fmt(f.failed), percent(f.ok, f.total)]] : [],
-  );
+  const totals = responseWindows(feed).map(w => [
+    "Last " + w.seconds / 60 + " min",
+    w.observed_s.toFixed(1) + " s",
+    ...[w.total, w.ok, w.failed].map(n => n === null ? "—" : fmt(n)),
+    percent(w.ok, w.total),
+  ]);
+  if (f) totals.push(["Proxy total", "—", fmt(f.total), fmt(f.ok), fmt(f.failed), percent(f.ok, f.total)]);
+  table("reportTotals", ["Window", "Observed", "Requests", "OK", "Failed", "Success rate"], totals);
   trafficTable("reportTraffic");
   const [count, , closed, avg] = stats();
   $("reportStats").textContent =
@@ -416,11 +447,15 @@ function renderPage() {
 }
 function download(type) {
   const snapshot = { generated: new Date().toISOString(), nova: inventory(), traffic: {...feed, groups:undefined, title:scopeTitle()} };
+  snapshot.response_windows = responseWindows(feed);
   const lines = [
     ["section", "target", "state", "start_utc", "end_utc", "duration_s", "successful", "failed", "total"],
   ];
   const f = feed?.current?.front;
   if (f) lines.push(["traffic", "frontend", "", feed.current.at, "", "", f.ok, f.failed, f.total]);
+  for (const w of snapshot.response_windows) {
+    lines.push(["window", "frontend", "", w.start, w.end, w.observed_s, w.ok, w.failed, w.total]);
+  }
   rows().forEach(([k, v]) =>
     lines.push(["traffic", displayName(k), v.status, feed.current.at, "", "", v.ok, v.failed, v.total]),
   );
