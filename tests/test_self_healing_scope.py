@@ -1,6 +1,7 @@
 """No OpenStack or libvirt calls: configurable recovery and listener selection."""
 import importlib.util
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -138,10 +139,40 @@ class ListenerSelectionTest(unittest.TestCase):
         with patch.object(lab.subprocess, "run") as run:
             lab.cut_power(vm)
             cmd = run.call_args.args[0][-1]
-            self.assertIn(f"domuuid {vm.id}", cmd)
+            self.assertIn(f"domname {vm.id}", cmd)
+            self.assertIn('domuuid "$domain"', cmd)
             self.assertIn(f"destroy {vm.id}", cmd)
             self.assertNotIn("not-used", cmd)
         with patch.object(lab.subprocess, "run") as run:
             with self.assertRaises(ValueError):
                 lab.cut_power(SimpleNamespace(id="bad; command"))
             run.assert_not_called()
+
+    def test_power_cut_shell_verifies_domain_name_round_trip_before_destroy(self):
+        key = str(uuid4())
+        vm = SimpleNamespace(id=key, name="ignored")
+        with patch.object(lab.subprocess, "run") as run:
+            lab.cut_power(vm)
+            command = run.call_args.args[0][-1]
+        # Stub sudo/virsh in a shell. Never contact a real hypervisor.
+        with tempfile.TemporaryDirectory() as directory:
+            trace = Path(directory) / "calls"
+            for actual, resolve, expected in ((key, True, True),
+                                               (str(uuid4()), True, False),
+                                               (key, False, False)):
+                trace.write_text("")
+                stub = f"""
+sudo() {{
+    shift 3
+    printf '%s\n' "$*" >> '{trace}'
+    case "$1" in
+        domname) {"echo instance-" + key if resolve else "return 1"} ;;
+        domuuid) test "$2" = 'instance-{key}' && echo '{actual}' ;;
+        destroy) test "$2" = '{key}' ;;
+        *) return 1 ;;
+    esac
+}}
+"""
+                result = subprocess.run(["sh", "-c", stub + command], capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, expected, result.stderr)
+                self.assertEqual(f"destroy {key}" in trace.read_text(), expected)

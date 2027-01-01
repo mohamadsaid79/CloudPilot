@@ -18,6 +18,7 @@ DEFAULT_TARGETS = {"913aff39-f8f6-44fc-b79e-95c35845bf79": "cloudpilot-web-01",
 SCOPE = "linux-healing-v1"
 PAUSE = Path.home() / "CloudPilot" / "pause-healing"
 held = {}
+scope_changed_at = 0.0  # Dashboard enrollment changes invalidate previously armed observations.
 log = logging.getLogger("uvicorn.error")
 
 
@@ -77,13 +78,14 @@ def operator_stop(conn, key):
     return False
 
 
-def attempt(store, key, name):
+def attempt(store, key, name, expected_revision=None):
     from backend import controls, guarded_controls as guard
     if not guard._lock.acquire(blocking=False):
         return "busy"
     try:
         if (held.get(key, 0) > time.monotonic() or PAUSE.exists() or not guard.settings()[1]
-                or configured_targets().get(key) != name):
+                or configured_targets().get(key) != name
+                or (expected_revision is not None and expected_revision != scope_changed_at)):
             return "manual"
         conn = controls.get_controller()
         try:
@@ -115,8 +117,9 @@ def attempt(store, key, name):
 
 
 class Watch:
-    def __init__(self, targets):
+    def __init__(self, targets, revision=None):
         self.targets = dict(targets)
+        self.revision = scope_changed_at if revision is None else revision
         self.reset()
         self.waiting = {}
 
@@ -171,7 +174,7 @@ async def cycle(state, watch, rows):
             await notify(state, watch.targets[key], "⚠️ No ACTIVE confirmation in 180s. Check Nova manually.")
     for key in due:
         try:
-            result = await asyncio.to_thread(attempt, state.store, key, watch.targets[key])
+            result = await asyncio.to_thread(attempt, state.store, key, watch.targets[key], watch.revision)
         except Exception as exc:
             result = "checks failed: " + type(exc).__name__
         if result == "busy" and watch.down[key] < 5:
@@ -212,10 +215,13 @@ async def worker(state):
                 config_failed = True
                 watch = Watch({})
                 continue
-            if config_failed or targets != watch.targets:
-                watch = Watch(targets)
+            revision = scope_changed_at
+            if config_failed or targets != watch.targets or revision != watch.revision:
+                watch = Watch(targets, revision)
                 log.info("Self-healing covers %d explicitly configured VM(s).", len(targets))
             config_failed = False
+            if state.updated <= revision:
+                continue  # Never arm from a snapshot taken before dashboard enrollment.
             row = state.history[-1]
             if row["state"] != "connected" or row["servers"] is None:
                 watch.reset()

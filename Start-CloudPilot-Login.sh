@@ -21,6 +21,7 @@ import socket
 import subprocess
 import time
 import threading
+import tempfile
 import urllib.request
 from backend import run_nova
 
@@ -267,7 +268,6 @@ capture = threading.local()
 changed = threading.Event()
 stop = threading.Event()
 latest = None
-proc_lock = threading.Lock()
 active_ssh = None
 
 def collect(server):
@@ -317,30 +317,60 @@ def inventory(*args, **kwargs):
     finally:
         del capture.rows
 
-def ssh_args(ssh, mapping):
-    args = [ssh, "-NT", "-o", "PubkeyAuthentication=no",
+def ssh_args(ssh, control):
+    # SSH owns the foreground terminal before any dashboard/browser/log threads
+    # are started. The master remains a child so cleanup can always reap it.
+    return [ssh, "-NT", "-M", "-S", control, "-o", "ControlPersist=no",
+            "-o", "PubkeyAuthentication=no", "-o", "BatchMode=no",
             "-o", "PreferredAuthentications=password", "-o", "PasswordAuthentication=yes",
-            "-o", "NumberOfPasswordPrompts=1", "-o", "ExitOnForwardFailure=yes",
+            "-o", "NumberOfPasswordPrompts=3", "-o", "ExitOnForwardFailure=yes",
             "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
-            "-o", "ConnectTimeout=12", "-L", "127.0.0.1:9101:127.0.0.1:9101"]
-    for port, uid, ip in mapping:
-        args.extend(["-L", f"127.0.0.1:{port}:{ip}:8001"])
-    return args + [USER + "@" + HOST]
+            "-o", "ConnectTimeout=12", "-L", "127.0.0.1:9101:127.0.0.1:9101",
+            USER + "@" + HOST]
+
+def mux(ssh, control, action, *options):
+    # Never initiate another authentication or prompt from a background thread.
+    try:
+        return subprocess.run(
+            [ssh, "-S", control, "-O", action, "-o", "BatchMode=yes",
+             "-o", "ExitOnForwardFailure=yes", *options, USER + "@" + HOST],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, timeout=5).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+def authenticate(ssh, control):
+    global active_ssh
+    print("[SSH] Sign in to Ubuntu now, before the dashboard starts. Password input is hidden.")
+    try:
+        with open("/dev/tty", "r+b", buffering=0) as tty:
+            if os.tcgetpgrp(tty.fileno()) != os.getpgrp():
+                raise SystemExit("[SSH] Run the launcher in a foreground terminal, without &.")
+            active_ssh = subprocess.Popen(
+                ssh_args(ssh, control), stdin=tty, stdout=tty, stderr=tty)
+            # Do not time out password input here. sshd enforces its own login grace period.
+            while active_ssh.poll() is None:
+                if os.path.exists(control) and mux(ssh, control, "check") and occupied(9101):
+                    print("[SSH] Session ready. Statistics on 9101. No automatic re-login.")
+                    return
+                time.sleep(.25)
+    except OSError:
+        raise SystemExit("[SSH] Cannot open the interactive terminal. Run from a normal terminal window.") from None
+    raise SystemExit("[SSH] Sign-in or forwarding failed. Dashboard was not started. Try again.")
 
 def cleanup_ssh():
     global active_ssh
-    with proc_lock:
-        if active_ssh is not None and active_ssh.poll() is None:
-            active_ssh.terminate()
-            try:
-                active_ssh.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                active_ssh.kill()
-                active_ssh.wait()
-        active_ssh = None
+    if active_ssh is not None and active_ssh.poll() is None:
+        active_ssh.terminate()
+        try:
+            active_ssh.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            active_ssh.kill()
+            active_ssh.wait()
+    active_ssh = None
 
-def manage(ssh):
-    global active_ssh
+def manage(ssh, control):
+    tunnel = active_ssh
     print("[Nova] Waiting for the first live inventory...")
     changed.wait(30)
     if stop.is_set():
@@ -348,30 +378,20 @@ def manage(ssh):
     snapshot = latest or ()
     available = []
     for port,uid,ip in snapshot:
+        if stop.is_set() or tunnel is None or tunnel.poll() is not None:
+            return
         if occupied(port):
             print("[SSH] Skipping busy port",port)
-        else:
+        elif mux(ssh, control, "forward", "-L", f"127.0.0.1:{port}:{ip}:8001"):
             available.append((port,uid,ip))
+            print(f"[Nova] web{port-9000} ({uid[:8]}) http://127.0.0.1:{port}/ -> {ip}:8001")
+        else:
+            print("[SSH] Could not forward port",port)
     if not available:
         print("[Nova] Statistics only. Restart after web VMs have Floating IPs for direct links.")
-    with proc_lock:
-        if stop.is_set():
-            return
-        print("[SSH] Enter Ubuntu password once. Input is hidden.")
-        active_ssh = tunnel = subprocess.Popen(ssh_args(ssh,available))
-    while not stop.is_set() and tunnel.poll() is None and not occupied(9101):
-        stop.wait(.4)
-    if stop.is_set():
-        return
-    if tunnel.poll() is not None:
-        print("[SSH] Sign-in or forwarding failed. Restart CloudPilot to try again.")
-        return
-    print("[SSH] Session ready. Statistics on 9101. No automatic re-login.")
-    for port,uid,ip in available:
-        print(f"[Nova] web{port-9000} ({uid[:8]}) http://127.0.0.1:{port}/ -> {ip}:8001")
     warned = False
     while not stop.wait(1):
-        if tunnel.poll() is not None:
+        if tunnel is None or tunnel.poll() is not None:
             print("[SSH] Ubuntu connection closed. Restart CloudPilot to reconnect.")
             return
         if latest != snapshot and not warned:
@@ -422,23 +442,22 @@ def launch():
     ssh = shutil.which("ssh")
     if not ssh:
         raise SystemExit("Install openssh-client first.")
-    nova.describe = collect
-    nova.read_inventory = inventory
-    print("Dashboard: " + URL + "   |   Ctrl+C to stop")
-    threading.Thread(target=open_dashboard,daemon=True).start()
-    # Wait for run_nova to finish any credential prompts before asking for SSH.
-    def start_tunnels():
-        while not stop.is_set() and not occupied(8080):
-            stop.wait(.3)
-        if not stop.is_set():
-            manage(ssh)
-    threading.Thread(target=start_tunnels,daemon=True).start()
-    try:
-        run_nova.main()
-    finally:
-        stop.set()
-        changed.set()
-        cleanup_ssh()
+    # A private control socket lets us add direct web forwards later, using
+    # the same SSH session; only one foreground password challenge is needed.
+    with tempfile.TemporaryDirectory(prefix="cp-ssh-", dir="/tmp") as directory:
+        control = os.path.join(directory, "master")
+        try:
+            authenticate(ssh, control)
+            nova.describe = collect
+            nova.read_inventory = inventory
+            print("Dashboard: " + URL + "   |   Ctrl+C to stop")
+            threading.Thread(target=open_dashboard, daemon=True).start()
+            threading.Thread(target=manage, args=(ssh, control), daemon=True).start()
+            run_nova.main()
+        finally:
+            stop.set()
+            changed.set()
+            cleanup_ssh()
 
 if "--check" in sys.argv:
     import importlib.util
