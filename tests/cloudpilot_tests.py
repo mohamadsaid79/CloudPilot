@@ -39,12 +39,12 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
 
-def probe():
+def probe(url=URL):
     start = clock()
     code, name, error = 0, "", ""
     try:
         op = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
-        with op.open(URL, timeout=3) as r:
+        with op.open(url, timeout=3) as r:
             code = r.status
             body = json.loads(r.read(8192))
             name = body.get("instance", "")
@@ -57,8 +57,9 @@ def probe():
     return code, name, error, round((clock()-start)*1000, 3)
 
 class Recorder:
-    def __init__(self, folder, interval):
+    def __init__(self, folder, interval, url=URL):
         self.folder, self.interval, self.limit = folder, interval, 0
+        self.url = url
         self.rows, self.events = [], []
         self.done = threading.Event()
         self.thread = threading.Thread(target=self.loop, daemon=True)
@@ -79,7 +80,7 @@ class Recorder:
             out.writerow(["utc_start","elapsed_s","phase","http","server","error","ms"])
             while not self.done.is_set() and (not self.limit or len(self.rows)<self.limit):
                 stamp, elapsed, phase = utc(), round(clock()-self.start,3), self.phase
-                code,name,err,ms = probe()
+                code,name,err,ms = probe(self.url)
                 row = (stamp,elapsed,phase,code,name,err,ms)
                 out.writerow(row)
                 f.flush()
@@ -97,7 +98,7 @@ class Recorder:
         times = sorted(r[6] for r in rows)
         counts = Counter(r[4] for r in rows if r[3]==200 and not r[5])
         n, ok = len(rows), sum(counts.values())
-        report = dict(scenario=scenario, outcome=result, samples=n, successful=ok, failed=n-ok,
+        report = dict(scenario=scenario, endpoint=self.url, outcome=result, samples=n, successful=ok, failed=n-ok,
                       success_percent=round(ok*100/n,3) if n else None, by_server=dict(counts),
                       http_counts=dict(Counter(r[3] for r in rows)), events=self.events)
         if n:
@@ -136,6 +137,59 @@ def choose(conn):
     return rows[int(answer)-1]
 
 
+def listener_url(group):
+    port = group.get("port")
+    require(type(port) is int and (port == 9000 or 9200 <= port <= 9299)
+            and group.get("path") == "/health",
+            "Test requires a CloudPilot listener on port 9000 or 9200–9299 with /health.")
+    return f"http://{HOST}:{port}/health"
+
+
+def choose_listener(groups):
+    allowed = []
+    for group in groups:
+        try:
+            listener_url(group)
+        except RuntimeError:
+            continue
+        allowed.append(group)
+    require(allowed, "No configured /health listener is available for this test.")
+    if len(allowed) == 1:
+        return allowed[0]
+    print("\nSelect the website to test")
+    for i, group in enumerate(allowed, 1):
+        print(f"{i:2}. {group['company']} / {group['name']} | :{group['port']}")
+    answer = input("Website number (0 = back): ").strip()
+    if answer == "0":
+        return None
+    require(answer.isdecimal() and 1 <= int(answer) <= len(allowed), "Invalid website number.")
+    return allowed[int(answer)-1]
+
+
+def vm_listeners(conn, vm):
+    from backend import guarded_controls as guard
+    current = guard.server(conn, str(vm.id))
+    require(current.name == vm.name, "VM identity changed.")
+    return [group for group, _ in guard.membership(current, str(vm.id))]
+
+
+def traffic_listener():
+    from backend import pools
+    try:
+        data = pools.remote({"op": "read"})
+        return choose_listener([data["original"], *data["groups"]])
+    except Exception as exc:
+        # Keep the original read-only traffic check available, but never
+        # substitute it silently for a managed website.
+        from fastapi import HTTPException
+        if not isinstance(exc, HTTPException):
+            raise
+        print("Cannot read the managed listener list. You can probe the original website :9000 separately.")
+        if input("Test the original listener? Type YES (Enter cancels): ").strip() == "YES":
+            return dict(id="original", port=9000, path="/health")
+        return None
+
+
 def check(conn,vm,auto):
     from backend import guarded_controls as guard
     require(guard.settings()[1],"Live controls are disabled.")
@@ -147,7 +201,7 @@ def check(conn,vm,auto):
     if auto:
         from backend import self_healing as sh
         from backend.history import Store
-        require(sh.TARGETS.get(key)==vm.name,"This VM is not covered by dashboard self-healing.")
+        require(sh.configured_targets().get(key)==vm.name,"This VM is not covered by dashboard self-healing. Check CLOUDPILOT_SELF_HEAL_TARGETS in .env.")
         require(not sh.PAUSE.exists(),"Healing is paused. No changes made.")
         store=Store()
         remaining=300-(time.time()-store.load(sh.SCOPE,{}).get(key,0))
@@ -165,7 +219,7 @@ def cut_power(vm):
     # Canonical UUID only. Do not forward user-provided VM names to the remote shell.
     key=str(UUID(vm.id))
     v="sudo virsh -c qemu:///system"
-    cmd=f'test "$({v} domuuid instance-{key})" = "{key}" && {v} destroy {key}'
+    cmd=f'test "$({v} domuuid {key})" = "{key}" && {v} destroy {key}'
     subprocess.run(["ssh","-t","-o","StrictHostKeyChecking=yes","-o","ConnectTimeout=10",
                     USER+"@"+HOST,cmd],check=True,timeout=100)
 
@@ -208,22 +262,29 @@ def run_vm(choice,conn):
             time.sleep(4)
     auto=choice=="3"
     check(conn,vm,auto)
+    group=choose_listener(vm_listeners(conn,vm))
+    if group is None:
+        return
+    url=listener_url(group)
     print("Selected:",repr(vm.name),vm.id)
     if choice!="1":
         print("Abrupt power cut: risk of data loss. Only use a disposable lab VM.")
     print("No restart by this script. External self-healing may restart the VM.")
-    print("Traffic measures",URL,"only. Other pools have independent health.")
+    print("Traffic measures",url,"only. Other pools have independent health.")
     if input("Confirm outage by typing YES (Enter cancels): ").strip()!="YES":
         print("Cancelled.")
         return
     scenario={"1":"nova_stop","2":"sudden_power_loss","3":"self_healing"}[choice]
-    rec=recorder(scenario,.5 if choice=="1" else .2)
+    rec=recorder(scenario,.5 if choice=="1" else .2,url)
     outcome="INCOMPLETE"
     rec.thread.start()
     try:
-        rec.mark("baseline",f"{vm.name} {vm.id}")
+        rec.mark("baseline",f"{vm.name} {vm.id} {url}")
         time.sleep(12)
         proof=check(conn,vm,auto)
+        require(any(g["id"]==group["id"] and listener_url(g)==url for g in vm_listeners(conn,vm)
+                    if g.get("id")==group["id"] and g.get("path")=="/health"),
+                "Selected website membership changed. No outage requested.")
         require(rec.thread.is_alive() and len(rec.rows)>=8 and
                 all(r[3]==200 and not r[5] for r in rec.rows[-8:]),"Baseline unstable. No outage requested.")
         when=time.time()
@@ -240,21 +301,25 @@ def run_vm(choice,conn):
         print("Check the VM in Servers. The test never starts a VM.")
 
 
-def recorder(name,interval):
+def recorder(name,interval,url=URL):
     folder=HOME/"test-results"/(datetime.now().strftime("%Y%m%d-%H%M%S-%f")+"-"+name)
     folder.mkdir(parents=True)
-    return Recorder(folder,interval)
+    return Recorder(folder,interval,url)
 
 
 def traffic(choice):
+    group=traffic_listener()
+    if group is None:
+        return
+    url=listener_url(group)
     name,limit,interval={"4":("traffic",0,.2),"5":("distribution",100,.2),
                          "6":("latency",30,.5),"7":("stability",0,1)}[choice]
-    rec=recorder(name,interval)
+    rec=recorder(name,interval,url)
     rec.limit=limit
     rec.thread.start()
     result="INTERRUPTED"
     try:
-        rec.mark(name,URL)
+        rec.mark(name,url)
         until=clock()+300 if choice=="7" else float("inf")
         while rec.thread.is_alive() and clock()<until:
             time.sleep(.2)
@@ -272,9 +337,17 @@ def dispatch(choice):
     if choice in ("4","5","6","7"):
         return traffic(choice)
     if choice=="8":
-        from backend.guarded_controls import health
-        for member,row in health().items():
-            print(member,row["status"],"| observed downs:",row["downs"])
+        from backend import guarded_controls as guard, pools, traffic as metrics
+        group=traffic_listener()
+        if group is None:
+            return
+        rows=guard.health() if group["id"]=="original" else metrics.managed_rows(group,pools.stats())[1]
+        print("Listener:",listener_url(group))
+        for member,row in rows.items():
+            if group["id"]=="original":
+                print(member,row["status"],"| observed downs:",row["downs"])
+            else:
+                print(member,row["status"],"| active sessions:",row["scur"])
         return
     if choice=="10":
         from backend.history import Store

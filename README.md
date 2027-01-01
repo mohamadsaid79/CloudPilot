@@ -14,6 +14,8 @@ On the Ubuntu lab host, use `bash setup.sh --check` before deployment. Read the 
 
 **[Website templates](sites/README.md)** — choose from three static sites when creating a new managed load balancer, or add your own version-controlled template.
 
+**[Self-healing and multi-site tests](docs/self-healing.md)** — explicitly enroll lab VMs and measure each website’s own listener.
+
 ## What each teammate needs
 
 - **Cloud access.** Use your own running OpenStack lab or connect to the team's shared project over an approved private network. A shared project lets all four teammates see the same VMs. Each person needs their own reader application credential.
