@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>CloudPilot · Overview</title>
-    <link rel="stylesheet" href="/style.css?v=15" />
+    <link rel="stylesheet" href="/style.css?v=16" />
     <script>
       try {
         document.documentElement.dataset.theme =
@@ -13,7 +13,7 @@
     </script>
     <script src="/vm-controls.js?v=14" defer></script>
     <script src="/instances.js?v=13" defer></script>
-    <script src="/status.js?v=15" defer></script>
+    <script src="/status.js?v=16" defer></script>
     <script src="/diagnostics.js?v=1" defer></script>
     <script src="/traffic.js?v=15" defer></script>
     <script src="/pools.js?v=14" defer></script>
@@ -221,27 +221,44 @@
           <p hidden role="status" id="serverDeployment"></p><details id="deploymentLog" hidden><summary>Deploy log</summary><div id="deploymentRows"></div></details>
           <div class="instance-tools"><span id="instanceResult" role="status"></span><button type="button" class="button primary" disabled id="createInstance">+ New server</button></div>
           <div id="members" class="server-grid"></div>
-          <article>
-            <div class="section-header">
-              <h2>Response time</h2>
-              <select id="chartRange" aria-label="Number of checks">
-                <option value="15">Last 15</option>
-                <option value="30" selected>Last 30</option>
-                <option value="60">Last 60</option>
-              </select>
-            </div>
-            <div class="chart-container">
-              <canvas id="responseChart" aria-label="Server response time in milliseconds"></canvas>
-            </div>
-            <p id="caption">Waiting for data…</p>
-          </article>
-          <article>
-            <div class="section-header">
-              <h2>Recent activity</h2>
+          <div class="nova-insights">
+            <article class="nova-speed">
+              <div class="section-header">
+                <div class="nova-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg><div><h2>Response time</h2><small>OpenStack Nova latency</small></div></div>
+                <select id="chartRange" aria-label="Number of checks">
+                  <option value="15">Last 15</option>
+                  <option value="30" selected>Last 30</option>
+                  <option value="60">Last 60</option>
+                </select>
+              </div>
+              <dl id="novaStats" hidden>
+                <div><dt>Latest</dt><dd id="novaLatest"></dd></div>
+                <div><dt>Average</dt><dd id="novaAvg"></dd></div>
+                <div><dt>Peak</dt><dd id="novaPeak"></dd></div>
+              </dl>
+              <div id="novaWaiting">
+                <svg viewBox="0 0 180 56" aria-hidden="true">
+                  <circle cx="90" cy="28" r="26" opacity=".1" fill="currentColor"/>
+                  <path d="M0 28h60m60 0h60" stroke-dasharray="3 5" opacity=".6"/>
+                  <path d="M53 28h22l6-10 8 24 8-30 6 16h24"/>
+                  <circle cx="53" cy="28" r="3"/><circle cx="127" cy="28" r="3"/>
+                </svg>
+                <strong>No response times yet</strong>
+                <span>Measurements will appear when Nova responds.</span>
+              </div>
+              <div class="chart-container" id="novaPlot" hidden>
+                <canvas id="responseChart" aria-label="Nova response time in milliseconds"></canvas>
+              </div>
+              <p id="caption">Waiting for the first check…</p>
+            </article>
+            <article class="nova-log">
+              <div class="section-header">
+                <div class="nova-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v5h5M3 10a9 9 0 1 1 1 7M12 7v5l3 2"/></svg><div><h2>Recent activity</h2><small>Server status history</small></div></div>
+              </div>
               <span class="muted" id="healthyCount"></span>
-            </div>
-            <div id="events"></div>
-          </article>
+              <div id="events"></div>
+            </article>
+          </div>
         </section>
         <section hidden id="diagnostics">
           <article class="diagnosis">

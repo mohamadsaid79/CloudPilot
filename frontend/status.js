@@ -171,6 +171,7 @@ function paintServers() {
             novaState === "unauthorized" || novaState === "unconfigured"
                 ? "Check your credentials and restart the dashboard."
                 : "Waiting for server status…"));
+        $("members").firstElementChild.classList.add("nova-notice");
         if (stale) $("caption").textContent = "Showing last saved data · Connection lost";
         return;
     }
@@ -217,7 +218,27 @@ function drawLine(
     height,
     maxValue
 ) {
+    // Close each filled segment at a gap so missing checks stay visible.
+    const fill = ctx.createLinearGradient(0, top, 0, top + height);
+    fill.addColorStop(0, color + "48");
+    fill.addColorStop(1, color + "00");
+    ctx.fillStyle = fill;
+    const xAt = i => left + width * (values.length === 1 ? .5 : i / (values.length - 1));
+    const yAt = v => top + height * (1 - v / maxValue);
     let connected = false;
+    values.forEach((v, i) => {
+        if (v === null) return;
+        if (!connected) {
+            ctx.beginPath();
+            ctx.moveTo(xAt(i), top + height);
+        }
+        ctx.lineTo(xAt(i), yAt(v));
+        connected = Number.isFinite(values[i + 1]);
+        if (!connected) {
+            ctx.lineTo(xAt(i), top + height);
+            ctx.fill();
+        }
+    });
     ctx.beginPath();
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
@@ -229,13 +250,7 @@ function drawLine(
             connected = false;
             return;
         }
-        const x = values.length === 1
-            ? left + width / 2
-            : left + (
-                index / (values.length - 1)
-            ) * width;
-        const y = top + height -
-            (value / maxValue) * height;
+        const x = xAt(index), y = yAt(value);
         if (connected) {
             ctx.lineTo(x, y);
         } else {
@@ -245,7 +260,16 @@ function drawLine(
         connected = true;
     });
     ctx.stroke();
-
+    if (Number.isFinite(values.at(-1))) {
+        const x = xAt(values.length - 1), y = yAt(values.at(-1));
+        for (const [radius, opacity] of [[9, .18], [4, 1]]) {
+            ctx.beginPath();
+            ctx.globalAlpha = opacity;
+            ctx.arc(x, y, radius, 0, 2 * Math.PI);
+            ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+    }
 }
 
 
@@ -254,11 +278,24 @@ function drawMainChart() {
     const css = getComputedStyle(document.documentElement);
     for(const key in COLORS) COLORS[key] = css.getPropertyValue("--" + key).trim();
     const canvas = $("responseChart");
-    const { ctx, width, height } =
-        setupCanvas(canvas);
-    const range = Number($("chartRange").value);
-    const currentSamples = samples.slice(-range);
-    $("caption").textContent = currentSamples.length + " checks · Gaps mean missing data";
+    const currentSamples = samples.slice(-Number($("chartRange").value));
+    const series = currentSamples.map(row =>
+        row.state === "connected" && Number.isFinite(row.latency_ms) ? row.latency_ms : null);
+    const values = series.filter(Number.isFinite);
+    $("novaWaiting").hidden = values.length > 0;
+    $("novaPlot").hidden = $("novaStats").hidden = !values.length;
+    const count = currentSamples.length;
+    $("caption").textContent = novaState === "stale" ? "Showing last saved data · Connection lost"
+        : count + (count === 1 ? " check" : " checks") + " · " + values.length + " with data";
+    if (!values.length) return;
+    const metric = (id, value) => {
+        $(id).replaceChildren(Number.isFinite(value) ? String(+value.toFixed(1)) : "—");
+        if (Number.isFinite(value)) $(id).append(element("small", "", " ms"));
+    };
+    metric("novaLatest", series.at(-1));
+    metric("novaAvg", values.reduce((a, b) => a + b, 0) / values.length);
+    metric("novaPeak", Math.max(...values));
+    const { ctx, width, height } = setupCanvas(canvas);
     const padding = {
         top: 15,
         right: 15,
@@ -272,9 +309,7 @@ function drawMainChart() {
     if (chartWidth <= 0 || chartHeight <= 0) {
         return;
     }
-    const values = currentSamples
-        .map(sample => sample.latency_ms)
-        .filter(value => value !== null);
+
     const maxValue = Math.ceil(
         Math.max(1, ...values) * 1.2
     );
@@ -289,6 +324,7 @@ function drawMainChart() {
         ctx.beginPath();
         ctx.strokeStyle = COLORS.grid;
         ctx.lineWidth = 1;
+        ctx.setLineDash([3, 5]);
         ctx.moveTo(padding.left, y);
         ctx.lineTo(width - padding.right, y);
         ctx.stroke();
@@ -300,6 +336,7 @@ function drawMainChart() {
             y
         );
     }
+    ctx.setLineDash([]);
     // Time labels
     const labelCount = Math.min(
         currentSamples.length,
@@ -328,7 +365,7 @@ function drawMainChart() {
             height - 10
         );
     }
-    drawLine(ctx, currentSamples.map(row => row.latency_ms), COLORS.blue,
+    drawLine(ctx, series, COLORS.blue,
              padding.left, padding.top, chartWidth, chartHeight, maxValue);
 }
 
@@ -361,6 +398,6 @@ stream.onmessage = event => {
 timer = setTimeout(stale, 16000);
 document.addEventListener("visibilitychange", applyFrame);
 function redraw() {
-    if (!document.hidden && samples.length && novaState !== "stale") drawMainChart();
+    if (!document.hidden && samples.length) drawMainChart();
 }
 $("chartRange").addEventListener("change", redraw);
