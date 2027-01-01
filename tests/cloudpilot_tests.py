@@ -219,7 +219,12 @@ def cut_power(vm):
     # Canonical UUID only. Do not forward user-provided VM names to the remote shell.
     key=str(UUID(vm.id))
     v="sudo virsh -c qemu:///system"
-    cmd=f'test "$({v} domuuid {key})" = "{key}" && {v} destroy {key}'
+    # domuuid accepts a domain name or numeric ID, not a UUID. Resolve
+    # the name from the exact UUID first, then confirm the round-trip.
+    cmd=(f'domain=$({v} domname {key}) && test -n "$domain" && '
+         f'actual=$({v} domuuid "$domain") && test "$actual" = "{key}" '
+         f'|| {{ echo "Libvirt UUID verification failed; no outage requested." >&2; exit 1; }}; '
+         f'{v} destroy {key}')
     subprocess.run(["ssh","-t","-o","StrictHostKeyChecking=yes","-o","ConnectTimeout=10",
                     USER+"@"+HOST,cmd],check=True,timeout=100)
 
