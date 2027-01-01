@@ -8,6 +8,8 @@
   const key=g=>"cp_"+g.id.replaceAll("-","");
   const active=()=>!document.hidden && location.hash==="#pools";
   const original=g=>g.id==="original";
+  const algorithmLabels = {roundrobin:"Round Robin",leastconn:"Least Connections",source:"Source IP (IP Hash)"};
+  const algorithmLabel = value => Object.hasOwn(algorithmLabels,value) ? algorithmLabels[value] : "Unknown";
   async function api(path="",body) {
     const r=await fetch("/api/pools"+path,{cache:"no-store",method:body?"POST":"GET",
       headers:{"Content-Type":"application/json","X-CloudPilot":"dashboard","X-Control-Mode":path==="/apply"?"live":"preview"},
@@ -164,11 +166,11 @@
       const link=text("a","Open :"+g.port+" ↗");
       link.href="http://"+(g.host||state.host)+":"+g.port+"/"; link.target="_blank";link.rel="noopener noreferrer";
       top.append(link);
-      for(const v of [original(g)?"Fixed port":"Managed",g.algorithm,"GET "+(g.path||"—"),g.members.length+" members"])
+      for(const v of [original(g)?"Fixed port":"Managed",algorithmLabel(g.algorithm),"GET "+(g.path||"—"),g.members.length+" members"])
         tags.append(text("span",v));
       tags.append(text("span","","pool-count"));
       const scroll=element("div","pool-scroll"),table=element("table",""),head=table.createTHead().insertRow();
-      for(const h of ["Server","Address","Status","Weight","OK / Failed","Active","Share"]) head.append(text("th",h));
+      for(const h of ["Server","Address","Status","Weight","OK / Failed","Active connections","Share"]) head.append(text("th",h));
       const body=table.createTBody();
       for(const m of g.members){
         const row=body.insertRow();
@@ -237,7 +239,9 @@
     if(!v.ips.length&&!m){addr.add(new Option("Needs Floating IP",""));check.disabled=true;}
     const port=control("Port","number",m?.port||f.defaultPort.value),weight=control("Weight","number",m?.weight||1);
     weight.max=256;
+    weight.title="Relative server weight (1–256). Equal weights give equal shares with Round Robin.";
     const drain=control("Drain","checkbox",m?.drain);
+    drain.title="Stop new regular traffic without powering off the VM. Health checks continue.";
     const toggle=()=>{for(const x of [addr,port,weight,drain])x.disabled=!check.checked;};
     check.onchange=()=>{if(!m)port.value=f.defaultPort.value;toggle();};toggle();
     picks.push(()=>check.checked?{id:v.id,ip:addr.value,port:+port.value,weight:+weight.value,drain:drain.checked}:null);
@@ -277,6 +281,8 @@
     $("deployRow").hidden=!editing||remove;
     $("autoDeploy").checked=!!editing&&!remove;
     const primary=editing?.id==="original";
+    const listenerHost = g?.host || state.host;
+    $("poolPortLabel").textContent = listenerHost ? "Listener port ("+listenerHost+")" : "Listener port";
     f.port.disabled=primary;
     for(const p of (primary?[g.port]:[...(editing?[g.port]:[]),...state.ports]))f.port.add(new Option(p,p));
     f.algorithm.value=g?.algorithm||"roundrobin";f.path.value=g?.path||"/health";
@@ -302,7 +308,7 @@
   }
   function describe(g){
     if(!g)return "No listener";
-    return [g.company+" / "+g.name+" · :"+g.port+" · "+g.algorithm+" · GET "+g.path,
+    return [g.company+" / "+g.name+" · :"+g.port+" · "+algorithmLabel(g.algorithm)+" · GET "+g.path,
       ...g.members.map(m=>(m.uuid?(vm(m.uuid)?.name||m.uuid):vm(m.id)?.name||m.id)+" → "+m.ip+":"+m.port+(m.drain?" · DRAIN":" · weight "+m.weight))].join("\n");
   }
   form.onsubmit=async e=>{

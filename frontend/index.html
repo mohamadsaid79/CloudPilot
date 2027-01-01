@@ -16,7 +16,7 @@
     <script src="/status.js?v=16" defer></script>
     <script src="/diagnostics.js?v=1" defer></script>
     <script src="/traffic.js?v=16" defer></script>
-    <script src="/pools.js?v=14" defer></script>
+    <script src="/pools.js?v=15" defer></script>
     <script src="/settings.js?v=14" defer></script>
     <script src="/healing.js?v=1" defer></script>
   </head>
@@ -145,14 +145,14 @@
                   <label>Company<input required maxlength="64" name="company"></label>
                   <label>Site name<input required maxlength="64" name="site"></label>
                   <label id="siteTemplateRow" hidden>Website template<select name="template"><option value="">Already deployed / manual</option></select></label>
-                  <label>Port (192.168.56.10)<select required name="port"></select></label>
-                  <label>Traffic mode<select name="algorithm"><option value="roundrobin">Round robin</option><option value="leastconn">Least busy</option><option value="source">Same client IP</option></select></label>
+                  <label><span id="poolPortLabel">Listener port</span><select required name="port"></select></label>
+                  <label>Load balancing algorithm<select name="algorithm"><option value="roundrobin">Round Robin</option><option value="leastconn">Least Connections</option><option value="source">Source IP (IP Hash)</option></select></label>
                   <label>Health check path<input name="path" required maxlength="120"></label>
                   <label>Default server port<input name="defaultPort" type="number" min="1" max="65535" value="8001"></label>
                 </div>
                 <h3>Servers</h3>
                 <label class="pool-check auto-deploy" id="deployRow"><input type="checkbox" id="autoDeploy" checked> Auto-deploy site files to new Ubuntu servers before sending traffic</label>
-                <p class="muted">Use Deploy for a single server. Unsaved edits will be discarded. Drain a server before removing it.</p>
+                <p class="muted">Use Deploy for a single server; unsaved edits will be discarded. Enable Drain and wait for active connections to reach zero before removing a server.</p>
                 <div id="poolMembers"></div>
               </div>
               <div id="poolReview" hidden></div>
