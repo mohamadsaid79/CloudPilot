@@ -1,6 +1,8 @@
 """Read-only Nova inventory for the configured project."""
+import logging
 import os
 from threading import local
+from time import monotonic
 
 from fastapi import APIRouter, HTTPException
 
@@ -9,6 +11,7 @@ router = APIRouter(prefix="/api/openstack", tags=["OpenStack"])
 
 # One SDK session per worker thread reuses Keystone tokens and service discovery.
 _worker = local()
+_log = logging.getLogger(__name__)
 
 
 def connect(url, key, secret):
@@ -66,7 +69,16 @@ def servers():
     except Exception as exc:
         # Do not return upstream response bodies, tokens or credentials.
         code = getattr(exc, "http_status", None) or getattr(exc, "status_code", None)
+        # Keep diagnostics useful without publishing SDK exception text (which
+        # may contain private endpoints, credential details or response bodies).
+        now = monotonic()
+        last = getattr(_worker, "last_failure_log", None)
+        if last is None or now - last >= 60:
+            _worker.last_failure_log = now
+            _log.warning("Nova inventory request failed: %s (HTTP %s)",
+                         type(exc).__name__, code if isinstance(code, int) else "unknown")
         if code in (401, 403):
             raise HTTPException(502, "OpenStack rejected the application credential") from None
         raise HTTPException(503, "Nova inventory unavailable") from None
+    _worker.last_failure_log = None
     return {"total": len(items), "servers": items}

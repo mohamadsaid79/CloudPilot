@@ -3,20 +3,51 @@ install | check | pause | resume | uninstall. Restart the dashboard after instal
 Only one dashboard process should manage this lab. Pause before guest shutdown or maintenance.
 """
 import asyncio
+import json
 import logging
 import os
 from pathlib import Path
 import sys
 import time
 from datetime import datetime, timezone
+from uuid import UUID
 
 PROJECT = "6119fa535b734513ac7df27e98552df3"
-TARGETS = {"913aff39-f8f6-44fc-b79e-95c35845bf79": "cloudpilot-web-01",
+DEFAULT_TARGETS = {"913aff39-f8f6-44fc-b79e-95c35845bf79": "cloudpilot-web-01",
            "84b61538-e72e-4279-9d48-d5ae33e1a138": "cloudpilot-web-02"}
 SCOPE = "linux-healing-v1"
 PAUSE = Path.home() / "CloudPilot" / "pause-healing"
 held = {}
 log = logging.getLogger("uvicorn.error")
+
+
+def configured_targets(settings=None):
+    """Explicit UUID/name allowlist; an empty object disables automatic starts."""
+    if settings is None:
+        from backend.dashboard_session import config
+        settings = config()
+    raw = settings.get("CLOUDPILOT_SELF_HEAL_TARGETS")
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return dict(DEFAULT_TARGETS)
+
+    def distinct(pairs):
+        obj = {}
+        for key, value in pairs:
+            if key in obj:
+                raise ValueError("Duplicate self-healing target.")
+            obj[key] = value
+        return obj
+
+    try:
+        targets = json.loads(raw, object_pairs_hook=distinct)
+        if not isinstance(targets, dict) or len(targets) > 64:
+            raise ValueError()
+        for key, name in targets.items():
+            if str(UUID(key)) != key or not isinstance(name, str) or not name.strip() or not name.isprintable() or len(name) > 255:
+                raise ValueError()
+        return targets
+    except (ValueError, TypeError, AttributeError):
+        raise ValueError("Invalid CLOUDPILOT_SELF_HEAL_TARGETS. Use a JSON object of UUID to exact VM name.") from None
 
 
 def manual(key, action):
@@ -46,23 +77,24 @@ def operator_stop(conn, key):
     return False
 
 
-def attempt(store, key):
+def attempt(store, key, name):
     from backend import controls, guarded_controls as guard
     if not guard._lock.acquire(blocking=False):
         return "busy"
     try:
-        if held.get(key, 0) > time.monotonic() or PAUSE.exists() or not guard.settings()[1]:
+        if (held.get(key, 0) > time.monotonic() or PAUSE.exists() or not guard.settings()[1]
+                or configured_targets().get(key) != name):
             return "manual"
         conn = controls.get_controller()
         try:
             if guard.project_id(conn) != PROJECT:
                 return "wrong project"
             vm = guard.server(conn, key)
-            if vm.name != TARGETS[key] or vm.status != "SHUTOFF":
+            if vm.name != name or vm.status != "SHUTOFF":
                 return "state changed"
             if operator_stop(conn, key):
                 return "manual"
-            if PAUSE.exists() or not guard.settings()[1]:
+            if PAUSE.exists() or not guard.settings()[1] or configured_targets().get(key) != name:
                 return "manual"
             record = store.load(SCOPE, {})
             if time.time() - record.get(key, 0) < 300:
@@ -83,7 +115,8 @@ def attempt(store, key):
 
 
 class Watch:
-    def __init__(self):
+    def __init__(self, targets):
+        self.targets = dict(targets)
         self.reset()
         self.waiting = {}
 
@@ -94,7 +127,7 @@ class Watch:
     def observe(self, rows):
         due = []
         by_id = {s["id"]: s for s in rows}
-        for key, name in TARGETS.items():
+        for key, name in self.targets.items():
             row = by_id.get(key)
             status = row["status"] if row and row["name"] == name else None
             if status == "ACTIVE":
@@ -109,9 +142,9 @@ class Watch:
         return due
 
 
-async def notify(state, key, message):
+async def notify(state, name, message):
     from backend import telegram_alerts as tg
-    text = "CloudPilot • " + TARGETS[key] + "\n" + message + "\n" + tg.stamp()
+    text = "CloudPilot • " + name + "\n" + message + "\n" + tg.stamp()
     log.info("%s", text)
     try:
         token, enabled = tg.credentials()
@@ -132,32 +165,33 @@ async def cycle(state, watch, rows):
     for key, deadline in list(watch.waiting.items()):
         if any(r["id"] == key and r["status"] == "ACTIVE" for r in rows):
             del watch.waiting[key]
-            await notify(state, key, "🟢 Nova ACTIVE. HAProxy checks website recovery separately.")
+            await notify(state, watch.targets[key], "🟢 Nova ACTIVE. HAProxy checks website recovery separately.")
         elif time.monotonic() >= deadline:
             del watch.waiting[key]
-            await notify(state, key, "⚠️ No ACTIVE confirmation in 180s. Check Nova manually.")
+            await notify(state, watch.targets[key], "⚠️ No ACTIVE confirmation in 180s. Check Nova manually.")
     for key in due:
         try:
-            result = await asyncio.to_thread(attempt, state.store, key)
+            result = await asyncio.to_thread(attempt, state.store, key, watch.targets[key])
         except Exception as exc:
             result = "checks failed: " + type(exc).__name__
         if result == "busy" and watch.down[key] < 5:
             continue
         watch.up[key] = watch.down[key] = 0
         if result == "manual":
-            log.info("Self-healing skipped for %s (manual action or paused)", TARGETS[key])
+            log.info("Self-healing skipped for %s (manual action or paused)", watch.targets[key])
             continue
         if result == "requested":
             watch.waiting[key] = time.monotonic() + 180
-            await notify(state, key, "🛠 SHUTOFF confirmed. Automatic start requested from Nova.")
+            await notify(state, watch.targets[key], "🛠 SHUTOFF confirmed. Automatic start requested from Nova.")
         else:
-            await notify(state, key, "⚠️ Auto-start: " + result + ". Check manually. No automatic retry.")
+            await notify(state, watch.targets[key], "⚠️ Auto-start: " + result + ". Check manually. No automatic retry.")
 
 
 async def worker(state):
-    watch = Watch()
+    watch = Watch({})
     last = 0
-    log.info("CloudPilot self-healing loaded for two Linux lab VMs. Pause file: %s", PAUSE)
+    config_failed = False
+    log.info("CloudPilot self-healing ready. Pause file: %s", PAUSE)
     while True:
         await asyncio.sleep(1)
         try:
@@ -170,6 +204,18 @@ async def worker(state):
             if state.version != last + 1:
                 watch.reset()
             last = state.version
+            try:
+                targets = configured_targets()
+            except ValueError:
+                if not config_failed:
+                    log.warning("Invalid self-healing target configuration. Automatic starts disabled.")
+                config_failed = True
+                watch = Watch({})
+                continue
+            if config_failed or targets != watch.targets:
+                watch = Watch(targets)
+                log.info("Self-healing covers %d explicitly configured VM(s).", len(targets))
+            config_failed = False
             row = state.history[-1]
             if row["state"] != "connected" or row["servers"] is None:
                 watch.reset()
@@ -196,14 +242,14 @@ def check():
     try:
         if guard.project_id(conn) != PROJECT:
             sys.exit("Unexpected project. Check the Linux .env.")
-        for key, name in TARGETS.items():
+        for key, name in configured_targets().items():
             vm = guard.server(conn, key)
             if vm.name != name:
                 sys.exit("Unexpected VM name for " + key)
             print(name, vm.status, "| recent operator stop:", operator_stop(conn, key))
     finally:
         conn.close()
-    print("Read-only checks completed. Both VMs must be ACTIVE before arming.")
+    print("Read-only checks completed. Each enrolled VM must have two fresh ACTIVE observations before arming.")
 
 
 def cli():

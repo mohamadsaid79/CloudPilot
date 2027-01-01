@@ -52,9 +52,14 @@ async def monitor(state):
             try:
                 if pending is None:
                     pending = asyncio.create_task(asyncio.to_thread(nova.servers))
-                    result = await asyncio.wait_for(asyncio.shield(pending), TIMEOUT)
-                    elapsed = round((monotonic() - started) * 1000)
-                    row = snapshot("connected", result["servers"], elapsed)
+                    # wait() leaves the worker alive on timeout without creating
+                    # a shielded future whose late exception could go unobserved.
+                    done, _ = await asyncio.wait({pending}, timeout=TIMEOUT)
+                    if done:
+                        finished, pending = pending, None
+                        result = finished.result()
+                        elapsed = round((monotonic() - started) * 1000)
+                        row = snapshot("connected", result["servers"], elapsed)
             except HTTPException as exc:
                 if exc.status_code == 502:
                     row = snapshot("unauthorized")
