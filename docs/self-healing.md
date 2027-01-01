@@ -7,7 +7,15 @@ and five-minute cooldown remain enforced.
 
 ## Enroll VMs
 
-Edit your local, ignored `.env` file. Specify a JSON object of the exact Nova
+Open **Self-Healing** in the signed-in dashboard. Find an ACTIVE lab VM, choose
+**Enable self-healing**, and confirm its name. Enrollment is saved to the local
+ignored `.env`; no VM is started or restarted by this action. The worker detects
+the changed allowlist on fresh inventory, without a dashboard restart. Use
+**Remove enrollment** to opt out, including if a VM was deleted or renamed.
+The page shows whether recovery is paused, live control is disabled, or Nova is
+unavailable. Enrolled means eligible, not necessarily armed or HTTP healthy.
+
+Alternatively, edit your local, ignored `.env` file. Specify a JSON object of the exact Nova
 UUIDs and names (replace these sample values with your actual IDs and names):
 
 ```dotenv

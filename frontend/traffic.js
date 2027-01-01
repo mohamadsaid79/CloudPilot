@@ -12,6 +12,7 @@ const pages = {
     "M3 3h18v7H3z M3 14h18v7H3z M6 6.5h1 M6 17.5h1",
   ],
   pools: ["Load Balancers", "Groups, sites, and ports", "M12 2v6M4 15V9h16v6M1 15h6v6H1z M17 15h6v6h-6z"],
+  "self-healing": ["Self-Healing", "Choose the lab VMs to recover automatically", "M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z M8 12l3 3 5-6"],
   diagnostics: ["Diagnostics", "Compare VM state and HTTP health", "M2 12h5l3-8 4 16 3-8h5"],
   incidents: ["Outages", "Downtime and recovery times", "M12 3 1.8 21h20.4z M12 9v5 M12 17v.1"],
   settings: ["Settings", "Telegram alerts and console access", "M4 5h16M4 12h16M4 19h16M8 3v4M16 10v4M10 17v4"],
@@ -400,13 +401,13 @@ function renderPage() {
     : disabled
       ? "Traffic off"
       : "Traffic offline";
-  $("notice").hidden = page === "settings" || page === "servers" || page === "diagnostics" || live || !feed;
+  $("notice").hidden = page === "settings" || page === "servers" || page === "diagnostics" || page === "self-healing" || live || !feed;
   $("notice").textContent = disabled
     ? "Traffic monitoring is off. Enable HAProxy metrics and restart the dashboard with --lab."
     : "Live traffic data is unavailable right now. Check the connection and try again.";
   $("fresh").className = "fresh" + (live ? " live" : "");
   $("fresh").replaceChildren();
-  if (page !== "servers" && page !== "settings") {
+  if (page !== "servers" && page !== "settings" && page !== "self-healing") {
     if (live) $("fresh").append(dot("var(--mint)"));
     $("fresh").append(live ? "Live · " + clock(at) : feed ? "No live traffic" : "Connecting…");
   }
