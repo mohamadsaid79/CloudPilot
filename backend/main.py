@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 
 from backend import nova, telegram_alerts, ssh_trust
 from backend import dashboard_session
-from backend import instances
+from backend import instances, healing_dashboard
 from backend import pools, onboarding, console_password
 from backend import console
 from backend.guarded_controls import router as guarded_router
@@ -120,6 +120,7 @@ app.include_router(nova.router)
 app.include_router(console.router)
 app.include_router(ssh_trust.router)
 app.include_router(guarded_router)
+app.include_router(healing_dashboard.router)
 app.include_router(instances.router)
 app.include_router(pools.router)
 app.include_router(onboarding.router)

@@ -201,7 +201,7 @@ def check(conn,vm,auto):
     if auto:
         from backend import self_healing as sh
         from backend.history import Store
-        require(sh.configured_targets().get(key)==vm.name,"This VM is not covered by dashboard self-healing. Check CLOUDPILOT_SELF_HEAL_TARGETS in .env.")
+        require(sh.configured_targets().get(key)==vm.name,"This VM is not covered by dashboard self-healing. Enroll it from the Self-Healing page or check CLOUDPILOT_SELF_HEAL_TARGETS in .env.")
         require(not sh.PAUSE.exists(),"Healing is paused. No changes made.")
         store=Store()
         remaining=300-(time.time()-store.load(sh.SCOPE,{}).get(key,0))
